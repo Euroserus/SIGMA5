@@ -127,17 +127,17 @@ pub const STORAGE: CommandsProvider = CommandsProvider {
     ],
 };
 
-pub const POWER: CommandsProvider = CommandsProvider {
+pub const SYSTEM: CommandsProvider = CommandsProvider {
     id: "power",
-    section: "Power",
+    section: "System",
     browse: usize::MAX,
     defs: &[
-        Def { title: "Power", subtitle: "", keywords: "battery plan mode performance saver energy turbo boost cpu processes task manager refresh rate charge efficiency", glyph: '\u{E945}', cmd: Command::Power },
+        Def { title: "System", subtitle: "", keywords: "power battery plan mode performance saver energy turbo boost cpu processes task manager refresh rate charge efficiency colour color profile display monitor screen calibration icc", glyph: '\u{E7F4}', cmd: Command::System },
     ],
 };
 
 /// Every command list, for finding a command by its key (used by hotkeys).
-const ALL: [&CommandsProvider; 11] = [&SIGMA5, &WINGET, &CLIPBOARD, &FILES, &STORAGE, &POWER, &COLORS, &MEDIA, &TYPING, &GREEK, &SOLAR];
+const ALL: [&CommandsProvider; 11] = [&SIGMA5, &WINGET, &CLIPBOARD, &FILES, &STORAGE, &SYSTEM, &COLORS, &MEDIA, &TYPING, &GREEK, &SOLAR];
 
 /// A command from its history/hotkey key ("cmd:PickColor"): its module id,
 /// title, glyph and the command itself.

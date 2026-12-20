@@ -22,6 +22,7 @@ mod focus;
 mod fuzzy;
 mod greek;
 mod history;
+mod icc;
 mod install;
 mod keys;
 mod launch;

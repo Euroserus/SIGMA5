@@ -10,7 +10,7 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -27,7 +27,7 @@ use crate::drives::size_label;
 use crate::power::{self, Battery, Display, Mode, Plan, Proc, Profile, Setting, refresh_choices};
 use crate::util::wide;
 
-const CLASS: &str = "SIGMA5.Power";
+const CLASS: &str = "SIGMA5.System";
 
 // Layout, in logical pixels.
 const CLIENT_W: i32 = 1000;
@@ -72,21 +72,55 @@ thread_local! {
 enum Page {
     Overview,
     Processes,
+    Colour,
 }
 
 impl Page {
-    const ALL: [Page; 2] = [Page::Overview, Page::Processes];
+    const ALL: [Page; 3] = [Page::Overview, Page::Processes, Page::Colour];
     fn title(self) -> &'static str {
         match self {
-            Page::Overview => "Overview",
+            Page::Overview => "Power",
             Page::Processes => "Processes",
+            Page::Colour => "Colour",
         }
     }
     fn glyph(self) -> char {
         match self {
             Page::Overview => '\u{E945}',
             Page::Processes => '\u{E9D9}',
+            Page::Colour => '\u{E790}',
         }
+    }
+}
+
+/// Every colour people can see: the CIE 1931 spectral locus, 380–700 nm.
+const LOCUS: [(f32, f32); 34] = [
+    (0.1741, 0.0050), (0.1738, 0.0049), (0.1733, 0.0048), (0.1726, 0.0048), (0.1714, 0.0051), (0.1689, 0.0069),
+    (0.1644, 0.0109), (0.1566, 0.0177), (0.1440, 0.0297), (0.1241, 0.0578), (0.0913, 0.1327), (0.0454, 0.2950),
+    (0.0082, 0.5384), (0.0039, 0.6548), (0.0139, 0.7502), (0.0743, 0.8338), (0.1547, 0.8059), (0.2296, 0.7543),
+    (0.3016, 0.6923), (0.3731, 0.6245), (0.4441, 0.5547), (0.5125, 0.4866), (0.5752, 0.4242), (0.6270, 0.3725),
+    (0.6658, 0.3340), (0.6915, 0.3083), (0.7079, 0.2920), (0.7190, 0.2809), (0.7260, 0.2740), (0.7300, 0.2700),
+    (0.7320, 0.2680), (0.7334, 0.2666), (0.7344, 0.2656), (0.7347, 0.2653),
+];
+
+/// One colour per screen on the chart: the categorical palette's first
+/// slots, in a fixed order that stays distinct for colour-blind readers.
+fn series_color(i: usize, t: &Theme) -> COLORREF {
+    const LIGHT: [u32; 4] = [0x2a78d6, 0xeb6834, 0x1baf7a, 0x6250d6];
+    const DARK: [u32; 4] = [0x3987e5, 0xd95926, 0x199e70, 0x9085e9];
+    let v = if t.dark { DARK[i % 4] } else { LIGHT[i % 4] };
+    super::theme::rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// Lines through `pts`, solid or dotted (dotted lines are 1 px).
+fn polyline(dc: HDC, pts: &[POINT], color: COLORREF, width: i32, dotted: bool) {
+    unsafe {
+        let pen = CreatePen(if dotted { PS_DOT } else { PS_SOLID }, if dotted { 1 } else { width.max(1) }, color);
+        let old = SelectObject(dc, pen.into());
+        SetBkMode(dc, TRANSPARENT);
+        let _ = Polyline(dc, pts);
+        SelectObject(dc, old);
+        let _ = DeleteObject(pen.into());
     }
 }
 
@@ -122,6 +156,10 @@ enum Ctl {
     /// A process row (index into `procs`).
     Proc(usize),
     AllProcs,
+    /// Pick a colour profile for screen i.
+    ProfileMenu(usize),
+    /// Auto colour management for screen i, on or off.
+    Acm(usize, bool),
     /// Start the admin helper for Lenovo's controls.
     Unlock,
     /// The profile switched to automatically when plugged in (true) or on battery.
@@ -152,6 +190,7 @@ impl SettingId {
 #[derive(Clone, Copy, Debug)]
 enum Pending {
     Menu(usize),
+    ProfileMenu(usize),
 }
 
 struct Fonts {
@@ -252,7 +291,7 @@ impl State {
 }
 
 
-struct Power {
+struct SystemWindow {
     hwnd: HWND,
     dpi: u32,
     theme: Theme,
@@ -277,12 +316,15 @@ struct Power {
     pending: Option<Pending>,
     /// Lenovo state from the admin helper, and requests in flight.
     lenovo: Option<crate::elevated::Lenovo>,
+    /// The Colour page: every screen, and every display profile installed.
+    screens: Vec<crate::icc::Screen>,
+    profiles: Vec<crate::icc::Profile>,
     lenovo_busy: bool,
     helper_starting: bool,
     helper_error: Option<String>,
 }
 
-impl Power {
+impl SystemWindow {
     fn s(&self, v: i32) -> i32 {
         (v * self.dpi as i32 + 48) / 96
     }
@@ -323,6 +365,9 @@ impl Power {
 
     /// Re-reads Windows' state and samples processes.
     fn refresh(&mut self) {
+        if self.page == Page::Colour {
+            self.refresh_colour(false);
+        }
         self.state = State::read();
         self.procs = self.sampler.sample();
         self.sort_procs();
@@ -418,6 +463,9 @@ impl Power {
             Ctl::Nav(p) => {
                 self.page = p;
                 self.scroll = 0;
+                if p == Page::Colour {
+                    self.refresh_colour(true);
+                }
             }
             Ctl::Profile(p) => self.apply_profile(p),
             Ctl::Plan(i) => {
@@ -487,6 +535,15 @@ impl Power {
                     l.igpu = Some(v);
                 }
                 self.lenovo_task(Some(format!("set igpu {v}")));
+            }
+            Ctl::ProfileMenu(i) => self.post_pending(Pending::ProfileMenu(i)),
+            Ctl::Acm(i, on) => {
+                if let Some(s) = self.screens.get(i).cloned() {
+                    if let Err(e) = crate::icc::set_acm(&s, on) {
+                        self.set_notice(format!("{}: {e}", s.display.name));
+                    }
+                }
+                self.refresh_colour(false);
             }
             Ctl::AllProcs => {
                 self.page = Page::Processes;
@@ -619,6 +676,7 @@ impl Power {
         let bottom = match self.page {
             Page::Overview => self.draw_overview(dc, x0, x1, y),
             Page::Processes => self.draw_processes(dc, x0, x1, y),
+            Page::Colour => self.draw_colour(dc, x0, x1, y),
         };
         self.content_h = bottom - off + self.s(28);
 
@@ -657,7 +715,7 @@ impl Power {
         }
         let bx = lx + self.s(40);
         text(dc, "SIGMA5", &RECT { left: bx, top: self.s(20), right: sw, bottom: self.s(40) }, self.fonts.brand, t.text, DT_LEFT);
-        text(dc, "Power", &RECT { left: bx, top: self.s(38), right: sw, bottom: self.s(56) }, self.fonts.small, t.subtext, DT_LEFT);
+        text(dc, "System", &RECT { left: bx, top: self.s(38), right: sw, bottom: self.s(56) }, self.fonts.small, t.subtext, DT_LEFT);
         let mut y = self.s(84);
         for p in Page::ALL {
             let rc = RECT { left: self.s(12), top: y, right: sw - self.s(12), bottom: y + self.s(38) };
@@ -1004,6 +1062,217 @@ impl Power {
 
     // ----- Processes --------------------------------------------------------------------
 
+    // ----- Colour -------------------------------------------------------------------------
+
+    /// Re-reads every screen's colour details.
+    fn refresh_colour(&mut self, profiles: bool) {
+        self.screens = crate::icc::screens();
+        if profiles || self.profiles.is_empty() {
+            self.profiles = crate::icc::installed();
+        }
+    }
+
+    fn draw_colour(&mut self, dc: HDC, x0: i32, x1: i32, y: i32) -> i32 {
+        let t = self.theme;
+        let mut y = self.heading(dc, x0, x1, y, "Colour", "How each screen shows colour, and the profile Windows uses for it");
+        let screens = self.screens.clone();
+        if screens.is_empty() {
+            text(dc, "No screens found", &RECT { left: x0, top: y, right: x1, bottom: y + self.s(60) }, self.fonts.label, t.subtext, DT_CENTER);
+            return y + self.s(60);
+        }
+        if screens.len() > 1 {
+            let diffs = crate::icc::differences(&screens);
+            let lines = if diffs.is_empty() { vec!["Your screens show ordinary colours the same way.".to_string()] } else { diffs };
+            y = self.section(dc, x0, x1, y, "WHY THEY LOOK DIFFERENT");
+            y = self.bullets_card(dc, x0, x1, y, &lines) + self.s(18);
+        }
+        y = self.section(dc, x0, x1, y, "COLOUR RANGE");
+        y = self.draw_gamut_chart(dc, x0, x1, y, &screens) + self.s(18);
+
+        for (i, s) in screens.iter().enumerate() {
+            y = self.section(dc, x0, x1, y, &s.display.name.to_uppercase());
+            // What it shows now.
+            let mut detail = format!("{}×{} · {} Hz", s.display.width, s.display.height, s.display.hz);
+            if s.bits > 0 {
+                detail.push_str(&format!(" · {}-bit", s.bits));
+            }
+            if !s.product.is_empty() {
+                detail.push_str(&format!(" · panel {}", s.product));
+            }
+            let now = s.effective().map_or(String::new(), |c| format!("{:.0}% of sRGB · {:.0}% of DCI-P3", c.coverage(&crate::icc::Chroma::SRGB) * 100.0, c.coverage(&crate::icc::Chroma::P3) * 100.0));
+            y = self.info_row(dc, x0, x1, y, &s.mode_label(), &detail, &now);
+            // Its profile.
+            let (label, desc) = match &s.profile {
+                Some(p) => (crate::icc::short_name(p, &s.product), match p.delta_e {
+                    Some((mean, max)) => format!("Factory calibrated (ΔE {mean:.2} average, {max:.2} at worst: invisible below 1)"),
+                    None if p.mhc2 => "A calibration profile: Windows corrects every app with it".into(),
+                    None => "Used by colour-managed apps like Photoshop and browsers".into(),
+                }),
+                None => ("No profile".into(), "Windows assumes the screen is sRGB".into()),
+            };
+            let n = s.choices(&self.profiles).len();
+            let opts: Vec<(String, Ctl, bool)> = if n > 0 { vec![(format!("Change ({n})  \u{25BE}"), Ctl::ProfileMenu(i), false)] } else { Vec::new() };
+            y = self.control_row(dc, x0, x1, y, &format!("Colour profile: {label}"), &desc, &opts);
+            if s.acm.0 {
+                let opts = vec![("Off".to_string(), Ctl::Acm(i, false), !s.acm.1), ("On".to_string(), Ctl::Acm(i, true), s.acm.1)];
+                y = self.control_row(dc, x0, x1, y, "Auto colour management", "Windows corrects every app from the screen's own colour data", &opts);
+            }
+            if s.hdr.1 {
+                y = self.info_row(dc, x0, x1, y, "HDR is on", "Windows manages colour itself while HDR is on", "");
+            }
+            y += self.s(14);
+        }
+        y
+    }
+
+    /// A card with a label and description on the left and a value on the right.
+    fn info_row(&mut self, dc: HDC, x0: i32, x1: i32, y: i32, label: &str, desc: &str, value: &str) -> i32 {
+        let t = self.theme;
+        let rc = self.card(dc, x0, x1, y, self.s(ROW_H), false, false);
+        let cy = (rc.top + rc.bottom) / 2;
+        let vw = text_width(dc, value, self.fonts.label);
+        let vr = RECT { left: rc.right - self.s(20) - vw, right: rc.right - self.s(20), ..rc };
+        text(dc, value, &vr, self.fonts.label, t.text, DT_RIGHT);
+        let lx = rc.left + self.s(20);
+        let lr = vr.left - self.s(16);
+        text(dc, label, &RECT { left: lx, top: cy - self.s(20), right: lr, bottom: cy }, self.fonts.label, t.text, DT_LEFT | DT_END_ELLIPSIS);
+        text(dc, desc, &RECT { left: lx, top: cy + self.s(1), right: lr, bottom: cy + self.s(19) }, self.fonts.small, t.subtext, DT_LEFT | DT_END_ELLIPSIS);
+        rc.bottom + self.s(6)
+    }
+
+    /// A card of wrapped sentences, each with a bullet.
+    fn bullets_card(&mut self, dc: HDC, x0: i32, x1: i32, y: i32, lines: &[String]) -> i32 {
+        let t = self.theme;
+        let pad = self.s(20);
+        let tx = x0 + pad + self.s(16);
+        let wrap = |s: &str, rc: &mut RECT, flags: DRAW_TEXT_FORMAT| unsafe {
+            let mut buf: Vec<u16> = s.encode_utf16().collect();
+            let old = SelectObject(dc, self.fonts.label.into());
+            SetTextColor(dc, t.text);
+            DrawTextW(dc, &mut buf, rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX | flags);
+            SelectObject(dc, old);
+        };
+        // Measure, then draw.
+        let heights: Vec<i32> = lines
+            .iter()
+            .map(|l| {
+                let mut r = RECT { left: tx, top: 0, right: x1 - pad, bottom: 0 };
+                wrap(l, &mut r, DT_CALCRECT);
+                r.bottom - r.top
+            })
+            .collect();
+        let gap = self.s(10);
+        let h = heights.iter().sum::<i32>() + gap * (lines.len() as i32 - 1) + 2 * self.s(16);
+        let rc = self.card(dc, x0, x1, y, h, false, false);
+        let mut ly = rc.top + self.s(16);
+        for (l, lh) in lines.iter().zip(heights) {
+            let dot = self.s(6);
+            let dy = ly + self.s(8);
+            round_rect(dc, &RECT { left: x0 + pad, top: dy, right: x0 + pad + dot, bottom: dy + dot }, dot, t.accent);
+            let mut r = RECT { left: tx, top: ly, right: x1 - pad, bottom: ly + lh };
+            wrap(l, &mut r, DRAW_TEXT_FORMAT(0));
+            ly += lh + gap;
+        }
+        rc.bottom
+    }
+
+    /// A CIE 1931 xy chart: every colour people can see (the horseshoe), sRGB
+    /// for reference, and each screen's range (solid: what it shows now,
+    /// dotted: what the panel can show), with a legend.
+    fn draw_gamut_chart(&mut self, dc: HDC, x0: i32, x1: i32, y: i32, screens: &[crate::icc::Screen]) -> i32 {
+        use crate::icc::Chroma;
+        let t = self.theme;
+        let h = self.s(320);
+        let rc = self.card(dc, x0, x1, y, h, false, false);
+        let pad = self.s(20);
+        let side = h - 2 * pad;
+        let k = side as f32 / 0.9;
+        let (ox, oy) = (rc.left + pad, rc.bottom - pad);
+        let pt = |(x, y): (f32, f32)| POINT { x: ox + (x * k) as i32, y: oy - (y * k) as i32 };
+        // Light grid every 0.1.
+        let grid = mix(t.card, t.text, 0.07);
+        for i in 0..=8 {
+            let x = ox + (i as f32 * 0.1 * k) as i32;
+            fill(dc, &RECT { left: x, top: oy - side, right: x + 1, bottom: oy }, grid);
+        }
+        for i in 0..=9 {
+            let yy = oy - (i as f32 * 0.1 * k) as i32;
+            fill(dc, &RECT { left: ox, top: yy, right: ox + (0.8 * k) as i32, bottom: yy + 1 }, grid);
+        }
+        // The spectral locus, closed by the line of purples.
+        let mut locus: Vec<POINT> = LOCUS.iter().map(|&p| pt(p)).collect();
+        locus.push(locus[0]);
+        polyline(dc, &locus, mix(t.card, t.text, 0.45), self.s(1).max(1), false);
+        let tri = |c: &Chroma| vec![pt(c.r), pt(c.g), pt(c.b), pt(c.r)];
+        polyline(dc, &tri(&Chroma::SRGB), mix(t.card, t.text, 0.6), 1, true);
+        for (i, s) in screens.iter().enumerate() {
+            let col = series_color(i, &t);
+            if let Some(n) = s.native {
+                polyline(dc, &tri(&n), col, 1, true);
+            }
+            if let Some(e) = s.effective() {
+                polyline(dc, &tri(&e), col, self.s(2), false);
+                let w = pt(e.w);
+                draw::circle(dc, w.x, w.y, self.s(6), col);
+            }
+        }
+
+        // Legend: a key line, then each screen's numbers.
+        let lx = ox + (0.8 * k) as i32 + self.s(28);
+        let lr = rc.right - pad;
+        let mut ly = rc.top + pad;
+        let swatch = |dc: HDC, y: i32, col: COLORREF, dotted: bool| {
+            let p = [POINT { x: lx, y: y + self.s(9) }, POINT { x: lx + self.s(22), y: y + self.s(9) }];
+            polyline(dc, &p, col, if dotted { 1 } else { self.s(2) }, dotted);
+        };
+        for (i, s) in screens.iter().enumerate() {
+            let col = series_color(i, &t);
+            swatch(dc, ly, col, false);
+            text(dc, &s.display.name, &RECT { left: lx + self.s(32), top: ly, right: lr, bottom: ly + self.s(20) }, self.fonts.label, t.text, DT_LEFT | DT_END_ELLIPSIS);
+            ly += self.s(22);
+            let sub = |c: Chroma| format!("{:.0}% sRGB · {:.0}% DCI-P3 · {:.0} K white", c.coverage(&Chroma::SRGB) * 100.0, c.coverage(&Chroma::P3) * 100.0, c.white_k());
+            if let Some(e) = s.effective() {
+                text(dc, &format!("Shows now: {}", sub(e)), &RECT { left: lx + self.s(32), top: ly, right: lr, bottom: ly + self.s(18) }, self.fonts.small, t.subtext, DT_LEFT | DT_END_ELLIPSIS);
+                ly += self.s(18);
+            }
+            if let Some(n) = s.native {
+                text(dc, &format!("Panel can show: {}", sub(n)), &RECT { left: lx + self.s(32), top: ly, right: lr, bottom: ly + self.s(18) }, self.fonts.small, t.subtext, DT_LEFT | DT_END_ELLIPSIS);
+                ly += self.s(18);
+            }
+            ly += self.s(12);
+        }
+        swatch(dc, ly, mix(t.card, t.text, 0.6), true);
+        text(dc, "sRGB: the colours the web and most apps are made in", &RECT { left: lx + self.s(32), top: ly, right: lr, bottom: ly + self.s(18) }, self.fonts.small, t.subtext, DT_LEFT | DT_END_ELLIPSIS);
+        ly += self.s(24);
+        let key = "Solid: what each screen shows now · dotted: everything its panel can show · dot: its white";
+        let mut r = RECT { left: lx, top: ly, right: lr, bottom: rc.bottom - pad };
+        let mut buf: Vec<u16> = key.encode_utf16().collect();
+        unsafe {
+            let old = SelectObject(dc, self.fonts.small.into());
+            SetTextColor(dc, t.subtext);
+            DrawTextW(dc, &mut buf, &mut r, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+            SelectObject(dc, old);
+        }
+        rc.bottom
+    }
+
+    /// The profile menu's choices for screen `i`.
+    fn profile_menu_info(&self, i: usize) -> Option<(crate::icc::Screen, Vec<crate::icc::Profile>)> {
+        let s = self.screens.get(i)?.clone();
+        let c = s.choices(&self.profiles);
+        Some((s, c))
+    }
+
+    fn set_screen_profile(&mut self, i: usize, p: &crate::icc::Profile) {
+        let Some(s) = self.screens.get(i).cloned() else { return };
+        match crate::icc::set_profile(&s, &p.file) {
+            Ok(()) => self.set_notice(format!("{} now uses {}", s.display.name, crate::icc::short_name(p, &s.product))),
+            Err(e) => self.set_notice(format!("Couldn't change the profile: {e}")),
+        }
+        self.refresh_colour(false);
+        self.invalidate();
+    }
+
     fn draw_processes(&mut self, dc: HDC, x0: i32, x1: i32, y: i32) -> i32 {
         let t = self.theme;
         let cpu: f32 = self.procs.iter().map(|p| p.cpu).sum();
@@ -1155,8 +1424,32 @@ fn proc_menu(hwnd: HWND, p: &Proc) -> usize {
     }
 }
 
+/// The profile menu for a screen; returns 1 + the index picked (0 if none).
+fn profile_menu(hwnd: HWND, s: &crate::icc::Screen, choices: &[crate::icc::Profile]) -> usize {
+    unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return 0 };
+        for (i, p) in choices.iter().enumerate() {
+            let mut label = crate::icc::short_name(p, &s.product);
+            if let Some((mean, _)) = p.delta_e {
+                label.push_str(&format!("\tfactory calibrated · ΔE {mean:.2}"));
+            } else if p.mhc2 {
+                label.push_str("\tcalibration");
+            }
+            let w = wide(&label);
+            let current = s.profile.as_ref().is_some_and(|c| c.file.eq_ignore_ascii_case(&p.file));
+            let flags = if current { MF_STRING | MF_CHECKED } else { MF_STRING };
+            let _ = AppendMenuW(menu, flags, i + 1, PCWSTR(w.as_ptr()));
+        }
+        let mut pt = POINT::default();
+        let _ = GetCursorPos(&mut pt);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, None, hwnd, None);
+        let _ = DestroyMenu(menu);
+        cmd.0 as usize
+    }
+}
+
 fn confirm(hwnd: HWND, msg: &str) -> bool {
-    let (m, title) = (wide(msg), wide("SIGMA5 Power"));
+    let (m, title) = (wide(msg), wide("SIGMA5 System"));
     unsafe { MessageBoxW(Some(hwnd), PCWSTR(m.as_ptr()), PCWSTR(title.as_ptr()), MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK }
 }
 
@@ -1213,10 +1506,10 @@ fn create() -> Option<HWND> {
         let wh = (wr.bottom - wr.top).min(wa.bottom - wa.top);
         let x = wa.left + ((wa.right - wa.left) - ww) / 2;
         let y = (wa.top + ((wa.bottom - wa.top) - wh) / 2).max(wa.top);
-        let title = wide("SIGMA5 Power");
+        let title = wide("SIGMA5 System");
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr()), style, x, y, ww, wh, None, None, Some(hinst.into()), None).ok()?;
         let cfg = crate::config::ConfigStore::load().config;
-        let mut st = Box::new(Power {
+        let mut st = Box::new(SystemWindow {
             hwnd,
             dpi,
             theme: theme::resolve(cfg.theme, cfg.accent, &cfg.appearance),
@@ -1240,6 +1533,8 @@ fn create() -> Option<HWND> {
             notice: None,
             pending: None,
             lenovo: None,
+            screens: Vec::new(),
+            profiles: Vec::new(),
             lenovo_busy: false,
             helper_starting: false,
             helper_error: None,
@@ -1264,7 +1559,7 @@ fn point(lp: LPARAM) -> (i32, i32) {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut Power;
+    let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut SystemWindow;
     if ptr.is_null() {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
@@ -1289,7 +1584,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_PENDING => {
             // Menus and dialogs run their own message loops (which paint
             // this window): the state is only borrowed between them.
-            if let Some(Pending::Menu(i)) = unsafe { (*ptr).pending.take() } {
+            let pending = unsafe { (*ptr).pending.take() };
+            if let Some(Pending::ProfileMenu(i)) = pending {
+                let Some((screen, choices)) = (unsafe { (*ptr).profile_menu_info(i) }) else { return LRESULT(0) };
+                let cmd = profile_menu(hwnd, &screen, &choices);
+                if let Some(p) = cmd.checked_sub(1).and_then(|c| choices.get(c)) {
+                    unsafe { (*ptr).set_screen_profile(i, p) };
+                }
+            }
+            if let Some(Pending::Menu(i)) = pending {
                 let Some(p) = (unsafe { (&(*ptr).procs).get(i).cloned() }) else { return LRESULT(0) };
                 let mut cmd = proc_menu(hwnd, &p);
                 if cmd == MENU_END {
@@ -1421,10 +1724,10 @@ mod snapshots {
     use super::*;
 
     /// Renders both pages off-screen on a private desktop (reads only):
-    /// `SIGMA5_SNAP_DIR=<dir> cargo test power_snapshots -- --ignored`
+    /// `SIGMA5_SNAP_DIR=<dir> cargo test system_snapshots -- --ignored`
     #[test]
     #[ignore]
-    fn power_snapshots() {
+    fn system_snapshots() {
         let Ok(dir) = std::env::var("SIGMA5_SNAP_DIR") else { return };
         #[link(name = "user32")]
         unsafe extern "system" {
@@ -1433,13 +1736,14 @@ mod snapshots {
         }
         crate::ui::set_headless();
         std::thread::spawn(move || unsafe {
-            let desk = CreateDesktopW(windows::core::w!("SIGMA5.PowerSnap"), PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null());
+            let desk = CreateDesktopW(windows::core::w!("SIGMA5.SystemSnap"), PCWSTR::null(), std::ptr::null(), 0, 0x1000_0000, std::ptr::null());
             assert!(desk != 0 && SetThreadDesktop(desk) != 0);
             let hwnd = create().unwrap();
-            let st = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Power);
+            let st = &mut *(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SystemWindow);
             std::thread::sleep(std::time::Duration::from_millis(900));
             st.procs = st.sampler.sample();
             st.sort_procs();
+            st.refresh_colour(true);
             let (w, h) = (st.s(CLIENT_W), st.s(2000));
             for page in Page::ALL {
                 st.page = page;
@@ -1458,7 +1762,7 @@ mod snapshots {
                     if pass == 1 {
                         let used = st.content_h.clamp(st.s(CLIENT_H), h);
                         let px = std::slice::from_raw_parts(bits as *const u32, (w * used) as usize);
-                        crate::ui::draw::write_png(&format!("{dir}/power-{page:?}.png"), px, w as usize, used as usize, 1);
+                        crate::ui::draw::write_png(&format!("{dir}/system-{page:?}.png"), px, w as usize, used as usize, 1);
                     }
                     SelectObject(dc, old);
                     let _ = DeleteObject(bmp.into());

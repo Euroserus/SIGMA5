@@ -2343,8 +2343,8 @@ impl Launcher {
             Command::MediaPrevious => self.media_cmd(crate::media::Cmd::Previous),
             Command::TypingTest => self.enter_mode(Mode::Typing),
             Command::GreekLetters => self.enter_mode(Mode::Greek),
-            Command::Power => {
-                super::power::open();
+            Command::System => {
+                super::system::open();
                 self.reset_on_show = true;
                 self.hide();
             }
@@ -3013,7 +3013,7 @@ impl Launcher {
                 self.start_index(false);
             }
             tray::MENU_STORAGE => super::storage::open(),
-            tray::MENU_POWER => super::power::open(),
+            tray::MENU_SYSTEM => super::system::open(),
             tray::MENU_QUIT => self.run_command(Command::Quit),
             _ => {}
         }

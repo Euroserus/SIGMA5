@@ -15,7 +15,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 - **Clipboard history** for the numbers, part numbers and code snippets you keep re-copying, with private content from password managers skipped.
 - **Key remaps** (numpad → media keys, etc.) and an optional Start-menu replacement on the Windows key.
 - **File search** across every drive, OneDrive and Google Drive, with typo-tolerant fuzzy matching (`brkt mount` finds `bracket_mount.SLDPRT`), plus your recent files.
-- **Power:** one place for battery health, power plans and modes, CPU turbo, energy saver, refresh rate and Lenovo Legion modes, with one-click profiles that switch automatically when you plug in or unplug, and a Task Manager-style view of what every program is using.
+- **System:** one place for power (battery health, plans and modes, CPU turbo, energy saver, refresh rate, Lenovo Legion modes, and profiles that switch when you plug in or unplug), colour (why your screens look different, and each one's colour profile), and a Task Manager-style view of what every program is using.
 - **Storage:** see what's filling each drive (games, videos, app data, caches, downloads…), then tick big files, caches and old downloads and send them all to the Recycle Bin at once.
 - **Colour picker** with a magnifying loupe, colour history, and `#hex` / `rgb()` / `hsl()` conversion as you type.
 - **Top bar** with a clock and live CPU, RAM, GPU, temperatures, battery, network and disk readings: pick and order them yourself.
@@ -81,15 +81,19 @@ Type a few letters of a file or folder name and the best matches appear under yo
 - **Apps & Games:** caches apps keep in AppData (Spotify, browsers, graphics drivers, pip…), each app's data, and your installed games.
 - **Clearing space:** tick anything (Ctrl+A ticks everything on a page), then *Move to Recycle Bin*. Right-click a row for *Delete permanently* or *Show in Explorer*. Windows, Program Files, drive roots and your main folders can't be ticked, though you can open them and clear what's inside. Recycled files still take space until you press *Empty* on the Recycle Bin.
 
-### Power
+### System
 
-*Power* (in the launcher, or the tray menu) puts Windows' scattered power settings, and your laptop maker's, in one window.
+*System* (in the launcher, or the tray menu) puts Windows' scattered power and display settings, and your laptop maker's, in one window. Its **Power** page:
 
 - **Battery:** charge, how many watts it's drawing or charging at, time left, capacity, health (capacity now vs. new) and cycle count.
 - **Profiles:** *Battery Saver* (no CPU turbo, lowest refresh rate, energy saver on), *Balanced* and *Full Power* (High performance plan, aggressive turbo, fastest refresh rate), each one click. Pick one for *When plugged in* and one for *On battery*, and SIGMA5 switches the moment you plug in or unplug (it runs in the tray anyway).
 - **Every setting on its own:** the Windows power plan, the power mode slider (which only works on the Balanced plan, so picking one switches to it), CPU turbo and top speed for plugged in and on battery, when energy saver turns on, and each display's refresh rate. Profiles only change the laptop's built-in screen, not external monitors.
 - **Lenovo Legion:** Legion mode (Quiet / Balanced / Performance, as Fn+Q) and GPU mode (Hybrid / Integrated only / Auto), plus Lenovo's CPU and GPU temperatures. Lenovo only lets admin apps change these, so *Unlock* starts a small admin helper (Windows asks once). It only accepts these few commands, only from the same `sigma5.exe`, and quits with SIGMA5. Profiles set the Legion mode too while it runs.
 - **Processes:** every program (grouped, like Task Manager's apps) with CPU, GPU, memory and disk & network use, sortable. Right-click for **efficiency mode** (lower priority on slower, cooler cores, as in Task Manager), *End task* or *Open file location*.
+
+- **Colour:** why your screens show the same picture differently, in plain English. A chart shows each screen's colour range: what it shows now, what its panel can show (from the EDID it reports), and sRGB. Each screen gets:
+  - its colour profile, with a picker that lists factory-calibrated profiles first along with their measured accuracy (ΔE), such as the ones Lenovo installs for Legion panels;
+  - Windows 11's **Auto colour management**, which corrects every app on a wide-gamut screen that otherwise makes ordinary colours look oversaturated.
 
 None of it needs admin rights except Lenovo's controls, and it works on any Windows PC: desktops just don't show the battery parts.
 
@@ -279,6 +283,7 @@ src/
   drives.rs          drives: letters, labels, capacity, cloud drives
   storage.rs         storage scan (parallel, folders-only tree), categories, Recycle Bin, deleting
   power.rs           battery, plans and modes, plan settings, profiles, displays, process sampler
+  icc.rs             colour: EDID primaries, ICC profile parsing, gamut coverage, profiles and ACM per screen
   elevated.rs        admin helper for Lenovo's WMI controls (named pipe, whitelisted commands)
   colors.rs          colour parsing, formats and picked-colour history
   media.rs           Now Playing: Windows media sessions, album art (WIC), output level meter
@@ -295,7 +300,7 @@ src/
     paint.rs         launcher rendering
     settings.rs      Settings window (custom-drawn controls, hotkey recorder)
     storage.rs       Storage window (drive overview, folder browser, bulk delete)
-    power.rs         Power window (battery, profiles, settings, Lenovo, processes)
+    system.rs        System window (power, processes, colour)
     draw.rs          shared GDI primitives, anti-aliased shapes, fonts
     fidget.rs        fidget mode (shake detection, particle physics) and the shared click-through overlay
     solar.rs         Solar System on the desktop: particle-clump planets, pixel interface, launcher star

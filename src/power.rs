@@ -455,6 +455,12 @@ pub struct Display {
     pub hz: u32,
     /// Rates available at the current resolution, lowest first.
     pub rates: Vec<u32>,
+    /// Display config ids: the adapter, its source (the desktop) and target (the screen).
+    pub adapter: windows::Win32::Foundation::LUID,
+    pub source: u32,
+    pub target: u32,
+    /// The monitor's device path (`\\?\DISPLAY#SDC420A#…`), for its EDID and colour profiles.
+    pub monitor_path: String,
 }
 
 fn devmode() -> windows::Win32::Graphics::Gdi::DEVMODEW {
@@ -503,11 +509,16 @@ pub fn displays() -> Vec<Display> {
                 || tech == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS;
             let device = from_wide(&src.viewGdiDeviceName);
             let monitor = if named { from_wide(&tgt.monitorFriendlyDeviceName) } else { String::new() };
+            let monitor_path = if named { from_wide(&tgt.monitorDevicePath) } else { String::new() };
             let name = if internal { "Laptop screen".to_string() } else if monitor.is_empty() { device.trim_start_matches(r"\\.\").to_string() } else { monitor };
             if out.iter().any(|d: &Display| d.device == device) {
                 continue; // a duplicated (mirrored) output
             }
-            if let Some(d) = read_modes(&device, name, internal) {
+            if let Some(mut d) = read_modes(&device, name, internal) {
+                d.adapter = p.sourceInfo.adapterId;
+                d.source = p.sourceInfo.id;
+                d.target = p.targetInfo.id;
+                d.monitor_path = monitor_path;
                 out.push(d);
             }
         }
@@ -522,7 +533,7 @@ fn read_modes(device: &str, name: String, internal: bool) -> Option<Display> {
     let w = crate::util::wide(device);
     let mut cur = devmode();
     unsafe { EnumDisplaySettingsW(PCWSTR(w.as_ptr()), ENUM_CURRENT_SETTINGS, &mut cur).ok().ok()? };
-    let mut d = Display { device: device.to_string(), name, internal, width: cur.dmPelsWidth, height: cur.dmPelsHeight, hz: cur.dmDisplayFrequency, rates: Vec::new() };
+    let mut d = Display { device: device.to_string(), name, internal, width: cur.dmPelsWidth, height: cur.dmPelsHeight, hz: cur.dmDisplayFrequency, ..Default::default() };
     for i in 0.. {
         let mut m = devmode();
         if !unsafe { EnumDisplaySettingsW(PCWSTR(w.as_ptr()), ENUM_DISPLAY_SETTINGS_MODE(i), &mut m) }.as_bool() {

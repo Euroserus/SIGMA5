@@ -1,6 +1,6 @@
 [package]
 name = "sigma5"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 description = "SIGMA5 (S5) - a fast, lightweight launcher for Windows"
 build = "build.rs"
@@ -49,6 +49,7 @@ windows = { version = "0.61", features = [
     "Win32_System_IO",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
+    "Win32_UI_ColorSystem",
     "Win32_System_Power",
     "Win32_System_SystemInformation",
     "Win32_System_Variant",
