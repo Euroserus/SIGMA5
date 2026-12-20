@@ -51,6 +51,12 @@ pub const MODULES: &[ModuleInfo] = &[
         glyph: '\u{EDA2}',
     },
     ModuleInfo {
+        id: "power",
+        name: "Power",
+        description: "Battery health, power plans and modes, CPU turbo, refresh rate, and what each program is using",
+        glyph: '\u{E945}',
+    },
+    ModuleInfo {
         id: "colors",
         name: "Colour Picker",
         description: "Pick any colour on screen; type #hex, rgb() or hsl() to convert",
@@ -148,6 +154,7 @@ pub enum Command {
     GreekLetters,
     SolarSystem,
     Storage,
+    Power,
 }
 
 /// What Enter does on a WinGet package.
@@ -266,6 +273,7 @@ pub struct Registry {
     pub greek: commands::CommandsProvider,
     pub solar: commands::CommandsProvider,
     pub storage: commands::CommandsProvider,
+    pub power: commands::CommandsProvider,
     /// Module ids turned off in settings.
     pub disabled: Vec<String>,
 }
@@ -284,13 +292,14 @@ impl Registry {
             greek: commands::GREEK,
             solar: commands::SOLAR,
             storage: commands::STORAGE,
+            power: commands::POWER,
             disabled: Vec::new(),
         }
     }
 
     fn enabled(&self) -> Vec<&dyn Provider> {
-        let all: [&dyn Provider; 11] = [
-            &self.apps, &self.files, &self.storage, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
+        let all: [&dyn Provider; 12] = [
+            &self.apps, &self.files, &self.storage, &self.power, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
             &self.winget, &self.commands,
         ];
         all.into_iter().filter(|p| !self.disabled.iter().any(|d| d == p.id())).collect()

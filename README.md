@@ -15,6 +15,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 - **Clipboard history** for the numbers, part numbers and code snippets you keep re-copying, with private content from password managers skipped.
 - **Key remaps** (numpad → media keys, etc.) and an optional Start-menu replacement on the Windows key.
 - **File search** across every drive, OneDrive and Google Drive, with typo-tolerant fuzzy matching (`brkt mount` finds `bracket_mount.SLDPRT`), plus your recent files.
+- **Power:** one place for battery health, power plans and modes, CPU turbo, energy saver, refresh rate and Lenovo Legion modes, with one-click profiles that switch automatically when you plug in or unplug, and a Task Manager-style view of what every program is using.
 - **Storage:** see what's filling each drive (games, videos, app data, caches, downloads…), then tick big files, caches and old downloads and send them all to the Recycle Bin at once.
 - **Colour picker** with a magnifying loupe, colour history, and `#hex` / `rgb()` / `hsl()` conversion as you type.
 - **Top bar** with a clock and live CPU, RAM, GPU, temperatures, battery, network and disk readings: pick and order them yourself.
@@ -25,7 +26,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 
 ### Releases
 
-Each release is named after a famous engineer or researcher. The current release is **0.5 “Shannon”**, after Claude Shannon, whose information theory gave us the bit: it brings whole-drive file search and the Storage window. Before it came 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
+Each release is named after a famous engineer or researcher. The current release is **0.6 “Watt”**, after James Watt, whose name became the unit of power: it brings the Power window. Before it came 0.5 “Shannon”, after Claude Shannon, whose information theory gave us the bit (whole-drive file search and Storage), 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
 
 SIGMA5 updates itself: installed copies check GitHub every 12 hours and offer new versions in the launcher. One Enter downloads it, verifies its SHA-256 checksum and swaps it in, keeping your settings.
 
@@ -79,6 +80,18 @@ Type a few letters of a file or folder name and the best matches appear under yo
 - **Large Files:** your biggest files outside games, apps and Windows, filtered by type.
 - **Apps & Games:** caches apps keep in AppData (Spotify, browsers, graphics drivers, pip…), each app's data, and your installed games.
 - **Clearing space:** tick anything (Ctrl+A ticks everything on a page), then *Move to Recycle Bin*. Right-click a row for *Delete permanently* or *Show in Explorer*. Windows, Program Files, drive roots and your main folders can't be ticked, though you can open them and clear what's inside. Recycled files still take space until you press *Empty* on the Recycle Bin.
+
+### Power
+
+*Power* (in the launcher, or the tray menu) puts Windows' scattered power settings, and your laptop maker's, in one window.
+
+- **Battery:** charge, how many watts it's drawing or charging at, time left, capacity, health (capacity now vs. new) and cycle count.
+- **Profiles:** *Battery Saver* (no CPU turbo, lowest refresh rate, energy saver on), *Balanced* and *Full Power* (High performance plan, aggressive turbo, fastest refresh rate), each one click. Pick one for *When plugged in* and one for *On battery*, and SIGMA5 switches the moment you plug in or unplug (it runs in the tray anyway).
+- **Every setting on its own:** the Windows power plan, the power mode slider (which only works on the Balanced plan, so picking one switches to it), CPU turbo and top speed for plugged in and on battery, when energy saver turns on, and each display's refresh rate. Profiles only change the laptop's built-in screen, not external monitors.
+- **Lenovo Legion:** Legion mode (Quiet / Balanced / Performance, as Fn+Q) and GPU mode (Hybrid / Integrated only / Auto), plus Lenovo's CPU and GPU temperatures. Lenovo only lets admin apps change these, so *Unlock* starts a small admin helper (Windows asks once). It only accepts these few commands, only from the same `sigma5.exe`, and quits with SIGMA5. Profiles set the Legion mode too while it runs.
+- **Processes:** every program (grouped, like Task Manager's apps) with CPU, GPU, memory and disk & network use, sortable. Right-click for **efficiency mode** (lower priority on slower, cooler cores, as in Task Manager), *End task* or *Open file location*.
+
+None of it needs admin rights except Lenovo's controls, and it works on any Windows PC: desktops just don't show the battery parts.
 
 ### Colour picker
 
@@ -265,6 +278,8 @@ src/
   files.rs           file index (compact, fuzzy two-pass search) and Windows' recent files
   drives.rs          drives: letters, labels, capacity, cloud drives
   storage.rs         storage scan (parallel, folders-only tree), categories, Recycle Bin, deleting
+  power.rs           battery, plans and modes, plan settings, profiles, displays, process sampler
+  elevated.rs        admin helper for Lenovo's WMI controls (named pipe, whitelisted commands)
   colors.rs          colour parsing, formats and picked-colour history
   media.rs           Now Playing: Windows media sessions, album art (WIC), output level meter
   typing.rs          typing test: words, scoring, personal bests
@@ -280,6 +295,7 @@ src/
     paint.rs         launcher rendering
     settings.rs      Settings window (custom-drawn controls, hotkey recorder)
     storage.rs       Storage window (drive overview, folder browser, bulk delete)
+    power.rs         Power window (battery, profiles, settings, Lenovo, processes)
     draw.rs          shared GDI primitives, anti-aliased shapes, fonts
     fidget.rs        fidget mode (shake detection, particle physics) and the shared click-through overlay
     solar.rs         Solar System on the desktop: particle-clump planets, pixel interface, launcher star
@@ -316,6 +332,7 @@ The UI renders any `Item` (title, subtitle, accessory label, app icon or Fluent 
 - [x] File search, colour picker, top bar, appearance customisation, modules (0.3 “Charpy”)
 - [x] Now Playing (Spotify and any media player) in the top bar, Greek letter hotkey, typing test, Solar System (0.4 “Newton”)
 - [x] File search across every drive, OneDrive and Google Drive; Storage window with drive overview and bulk clean-up (0.5 “Shannon”)
+- [x] Power window: battery health, profiles that switch on plug/unplug, Windows and Lenovo Legion modes, per-program CPU/GPU use (0.6 “Watt”)
 - [ ] Google search fallback ("Search Google for …")
 - [ ] Ask AI (inline answer view)
 - [ ] Actions panel (`Ctrl+K`): run as admin, open file location, copy path

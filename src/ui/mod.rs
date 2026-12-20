@@ -9,6 +9,7 @@ pub mod input;
 pub mod installer;
 pub mod paint;
 pub mod picker;
+pub mod power;
 pub mod pixfont;
 pub mod settings;
 pub mod solar;

@@ -258,6 +258,10 @@ pub struct Config {
     pub appearance: Appearance,
     /// The Solar System's star circles the launcher (click it to open).
     pub solar_star: bool,
+    /// Power profile applied when plugged in / unplugged: "saver",
+    /// "balanced", "full", or empty to leave things as they are.
+    pub power_on_ac: String,
+    pub power_on_battery: String,
 }
 
 impl Default for Config {
@@ -282,6 +286,8 @@ impl Default for Config {
             top_bar: TopBar::default(),
             appearance: Appearance::default(),
             solar_star: true,
+            power_on_ac: String::new(),
+            power_on_battery: String::new(),
         }
     }
 }
@@ -322,6 +328,11 @@ impl Config {
         out.push_str(&format!(
             "\n# A tiny star circles the launcher; click it to open your Solar System.\nsolar_star = {}\n",
             self.solar_star
+        ));
+        out.push_str(&format!(
+            "\n# Power profile to switch to when you plug in or unplug: \"saver\", \"balanced\",\n\
+             # \"full\", or \"\" to leave things as they are.\npower_on_ac = {:?}\npower_on_battery = {:?}\n",
+            self.power_on_ac, self.power_on_battery
         ));
         let items: Vec<String> = self.top_bar.items.iter().map(|i| format!("{i:?}")).collect();
         out.push_str(&format!(

@@ -16,6 +16,7 @@ mod clipboard;
 mod colors;
 mod config;
 mod drives;
+mod elevated;
 mod files;
 mod focus;
 mod fuzzy;
@@ -25,6 +26,7 @@ mod install;
 mod keys;
 mod launch;
 mod media;
+mod power;
 mod providers;
 mod solar;
 mod storage;
@@ -53,6 +55,12 @@ fn main() {
             None,
             windows::Win32::System::Com::COINIT_APARTMENTTHREADED | windows::Win32::System::Com::COINIT_DISABLE_OLE1DDE,
         );
+    }
+
+    // The admin helper behind the Power window's Lenovo controls.
+    if let Some(i) = args.iter().position(|a| a == "--power-helper") {
+        elevated::helper_main(args.get(i + 1).map(String::as_str));
+        return;
     }
 
     // Install / uninstall (no separate setup program).

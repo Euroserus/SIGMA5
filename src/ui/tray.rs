@@ -21,6 +21,7 @@ pub const MENU_SETTINGS: usize = 2;
 pub const MENU_RELOAD: usize = 3;
 pub const MENU_QUIT: usize = 4;
 pub const MENU_STORAGE: usize = 5;
+pub const MENU_POWER: usize = 6;
 
 /// Loads the embedded app icon (resource id 1) at a given pixel size.
 pub fn load_app_icon(size: i32) -> Option<HICON> {
@@ -110,6 +111,8 @@ pub fn show_menu(hwnd: HWND, hotkey: &str) -> usize {
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, PCWSTR(settings.as_ptr()));
         let storage = wide("Storage…");
         let _ = AppendMenuW(menu, MF_STRING, MENU_STORAGE, PCWSTR(storage.as_ptr()));
+        let power = wide("Power…");
+        let _ = AppendMenuW(menu, MF_STRING, MENU_POWER, PCWSTR(power.as_ptr()));
         let reload = wide("Reload Applications");
         let _ = AppendMenuW(menu, MF_STRING, MENU_RELOAD, PCWSTR(reload.as_ptr()));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());

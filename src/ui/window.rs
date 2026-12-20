@@ -754,6 +754,7 @@ impl Launcher {
     /// just-installed version, and schedule the first update check.
     fn after_start(&mut self) {
         crate::update::cleanup();
+        crate::power::remember_source();
         let marker = data_dir().join("last_version.txt");
         let last = std::fs::read_to_string(&marker).unwrap_or_default();
         if !last.trim().is_empty() && last.trim() != crate::install::VERSION {
@@ -2342,6 +2343,11 @@ impl Launcher {
             Command::MediaPrevious => self.media_cmd(crate::media::Cmd::Previous),
             Command::TypingTest => self.enter_mode(Mode::Typing),
             Command::GreekLetters => self.enter_mode(Mode::Greek),
+            Command::Power => {
+                super::power::open();
+                self.reset_on_show = true;
+                self.hide();
+            }
             Command::Storage => {
                 // Open first (while we still own the foreground), then hide.
                 super::storage::open();
@@ -3007,6 +3013,7 @@ impl Launcher {
                 self.start_index(false);
             }
             tray::MENU_STORAGE => super::storage::open(),
+            tray::MENU_POWER => super::power::open(),
             tray::MENU_QUIT => self.run_command(Command::Quit),
             _ => {}
         }
@@ -3412,6 +3419,21 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_APP_CONFIG_CHANGED => {
             ui.on_config_changed();
             LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            // Plugged in or unplugged: switch to the chosen power profile.
+            const PBT_APMPOWERSTATUSCHANGE: usize = 0x0A;
+            if wp.0 == PBT_APMPOWERSTATUSCHANGE && !super::headless() && ui.config.config.module_enabled("power") {
+                if let Some(p) = crate::power::on_power_change(&ui.config.config) {
+                    if crate::elevated::running() {
+                        let mode = p.legion_mode();
+                        let _ = std::thread::Builder::new().name("sigma5-lenovo".into()).spawn(move || {
+                            let _ = crate::elevated::request(&format!("set fan {mode}"));
+                        });
+                    }
+                }
+            }
+            LRESULT(1)
         }
         WM_APP_CLEAR_HISTORY => {
             ui.history.clear();
