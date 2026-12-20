@@ -60,13 +60,15 @@ use crate::util::{SendHwnd, data_dir, wide};
 
 const REINDEX_AFTER: Duration = Duration::from_secs(5 * 60);
 /// The file index is refreshed in the background when older than this.
-const REFILE_AFTER: Duration = Duration::from_secs(10 * 60);
+const REFILE_AFTER: Duration = Duration::from_secs(20 * 60);
 /// Recent files shown on the Files page.
 const RECENT_FILES: usize = 40;
 
 /// Posted by File Search worker threads.
 pub enum FilesMsg {
-    Index(Box<FileIndex>, Vec<String>),
+    /// An index for these extra folders; `done` is false for the local
+    /// drives only, while cloud drives are still being listed.
+    Index { idx: Box<FileIndex>, folders: Vec<String>, done: bool },
     Recent(Vec<Recent>),
 }
 
@@ -1596,8 +1598,22 @@ impl Launcher {
         let folders = self.config.config.file_folders.clone();
         let hwnd = SendHwnd::new(self.hwnd);
         let _ = std::thread::Builder::new().name("sigma5-files".into()).spawn(move || {
-            let idx = FileIndex::build(&crate::files::default_roots(&folders));
-            post_files(hwnd, FilesMsg::Index(Box::new(idx), folders));
+            // Low CPU and disk priority: this walks whole drives.
+            unsafe {
+                use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+            }
+            // Local drives take about a second; cloud drives can take far
+            // longer, so local results are searchable first.
+            let roots = crate::files::default_roots(&folders);
+            let (cloud, local): (Vec<_>, Vec<_>) = roots.iter().cloned().partition(|r| r.cloud);
+            let mut idx = FileIndex::default();
+            idx.add(&local, &roots);
+            if !cloud.is_empty() {
+                post_files(hwnd, FilesMsg::Index { idx: Box::new(idx.clone()), folders: folders.clone(), done: false });
+                idx.add(&cloud, &roots);
+            }
+            post_files(hwnd, FilesMsg::Index { idx: Box::new(idx), folders, done: true });
         });
     }
 
@@ -1615,14 +1631,14 @@ impl Launcher {
 
     fn on_files_msg(&mut self, msg: FilesMsg) {
         match msg {
-            FilesMsg::Index(idx, folders) => {
-                self.files_indexing = false;
+            FilesMsg::Index { idx, folders, done } => {
+                self.files_indexing = !done;
                 if !self.config.config.module_enabled("files") {
                     return; // turned off meanwhile
                 }
                 self.files = Some(idx);
                 self.files_built = Some(Instant::now());
-                if folders != self.config.config.file_folders {
+                if done && folders != self.config.config.file_folders {
                     self.start_file_index(); // folders changed while indexing
                 }
             }
@@ -2326,6 +2342,12 @@ impl Launcher {
             Command::MediaPrevious => self.media_cmd(crate::media::Cmd::Previous),
             Command::TypingTest => self.enter_mode(Mode::Typing),
             Command::GreekLetters => self.enter_mode(Mode::Greek),
+            Command::Storage => {
+                // Open first (while we still own the foreground), then hide.
+                super::storage::open();
+                self.reset_on_show = true;
+                self.hide();
+            }
             Command::SolarSystem => {
                 // Open first (while we still own the foreground), then hide.
                 super::solar::open(self.hwnd, None, self.theme.accent);
@@ -2984,6 +3006,7 @@ impl Launcher {
                 self.set_status("Reloading applications…", false, None);
                 self.start_index(false);
             }
+            tray::MENU_STORAGE => super::storage::open(),
             tray::MENU_QUIT => self.run_command(Command::Quit),
             _ => {}
         }

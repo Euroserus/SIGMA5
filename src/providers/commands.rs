@@ -118,8 +118,17 @@ pub const SOLAR: CommandsProvider = CommandsProvider {
     ],
 };
 
+pub const STORAGE: CommandsProvider = CommandsProvider {
+    id: "storage",
+    section: "Storage",
+    browse: usize::MAX,
+    defs: &[
+        Def { title: "Storage", subtitle: "", keywords: "disk space drive usage full free up clean cleanup delete large big files folder size recycle bin", glyph: '\u{EDA2}', cmd: Command::Storage },
+    ],
+};
+
 /// Every command list, for finding a command by its key (used by hotkeys).
-const ALL: [&CommandsProvider; 9] = [&SIGMA5, &WINGET, &CLIPBOARD, &FILES, &COLORS, &MEDIA, &TYPING, &GREEK, &SOLAR];
+const ALL: [&CommandsProvider; 10] = [&SIGMA5, &WINGET, &CLIPBOARD, &FILES, &STORAGE, &COLORS, &MEDIA, &TYPING, &GREEK, &SOLAR];
 
 /// A command from its history/hotkey key ("cmd:PickColor"): its module id,
 /// title, glyph and the command itself.

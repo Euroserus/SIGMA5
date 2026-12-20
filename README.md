@@ -14,7 +14,8 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 - **Software maintenance without the hassle.** Search, install, upgrade and remove packages through WinGet.
 - **Clipboard history** for the numbers, part numbers and code snippets you keep re-copying, with private content from password managers skipped.
 - **Key remaps** (numpad → media keys, etc.) and an optional Start-menu replacement on the Windows key.
-- **File search** across your user folder (Desktop, Documents, OneDrive…) with typo-tolerant fuzzy matching (`brkt mount` finds `bracket_mount.SLDPRT`), plus your recent files.
+- **File search** across every drive, OneDrive and Google Drive, with typo-tolerant fuzzy matching (`brkt mount` finds `bracket_mount.SLDPRT`), plus your recent files.
+- **Storage:** see what's filling each drive (games, videos, app data, caches, downloads…), then tick big files, caches and old downloads and send them all to the Recycle Bin at once.
 - **Colour picker** with a magnifying loupe, colour history, and `#hex` / `rgb()` / `hsl()` conversion as you type.
 - **Top bar** with a clock and live CPU, RAM, GPU, temperatures, battery, network and disk readings: pick and order them yourself.
 - **Now Playing:** what Spotify (or any player) is playing, with album art and a live waveform in the top bar; click it for play, pause, skip and seek.
@@ -24,7 +25,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 
 ### Releases
 
-Each release is named after a famous engineer or researcher. The current release is **0.4 “Newton”**, after Isaac Newton, whose laws of motion and gravity keep the new Solar System's planets in orbit. Before it came 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
+Each release is named after a famous engineer or researcher. The current release is **0.5 “Shannon”**, after Claude Shannon, whose information theory gave us the bit: it brings whole-drive file search and the Storage window. Before it came 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
 
 SIGMA5 updates itself: installed copies check GitHub every 12 hours and offer new versions in the launcher. One Enter downloads it, verifies its SHA-256 checksum and swaps it in, keeping your settings.
 
@@ -66,7 +67,18 @@ Type a few letters of a file or folder name and the best matches appear under yo
 
 - **Enter** opens it, **Shift+Enter** shows it in Explorer.
 - Matching is fuzzy but strict about each word: `brkt mount`, `eng draw` and `lab rep` all work, while letters scattered through a long name don't count. Recently changed files rank higher.
-- It indexes your user folder (skipping hidden and system items, AppData, `node_modules` and dot-folders) in the background and keeps it in memory: about 40 bytes per file, so 35,000 files is ~1.5 MB, and a search takes about a millisecond. Add more folders with `file_folders` in config.toml.
+- It indexes your user folder first, then the rest of every internal drive, then cloud drives (Google Drive's *My Drive* first). OneDrive lives in your user folder, so it's covered too. Places nobody searches are skipped: Windows, Program Files, AppData, caches and build outputs, hidden and system items, and dot-folders. Installed games and apps are listed by folder, not every file inside them, and logs, DLLs and similar files are left out.
+- The index is built at low priority in the background and kept in memory, about 40 bytes per file (130,000 files is ~5 MB). Searches take a few milliseconds. Local drives take about a second and are searchable straight away. Cloud folders are listed for up to 45 seconds per refresh, since every folder there can be a trip to the internet. Add more folders with `file_folders` in config.toml.
+
+### Storage
+
+*Storage* (in the launcher, or the tray menu) opens a window that scans every internal and removable drive, in a few seconds for a typical SSD.
+
+- **Overview:** each drive's space split into Games, Videos & Music, Pictures, Apps, App Data, Documents, System and Other. Below that are the best places to free space (Recycle Bin, Downloads, temporary files, app caches, files over 1 GB) and your biggest folders.
+- **Folders:** any folder's contents, biggest first. Click a folder to go into it (Backspace goes back up).
+- **Large Files:** your biggest files outside games, apps and Windows, filtered by type.
+- **Apps & Games:** caches apps keep in AppData (Spotify, browsers, graphics drivers, pip…), each app's data, and your installed games.
+- **Clearing space:** tick anything (Ctrl+A ticks everything on a page), then *Move to Recycle Bin*. Right-click a row for *Delete permanently* or *Show in Explorer*. Windows, Program Files, drive roots and your main folders can't be ticked, though you can open them and clear what's inside. Recycled files still take space until you press *Empty* on the Recycle Bin.
 
 ### Colour picker
 
@@ -251,6 +263,8 @@ src/
   clipboard.rs       clipboard history: capture, privacy filters, DPAPI-encrypted store
   keys.rs            key names/codes, numpad handling, remap targets
   files.rs           file index (compact, fuzzy two-pass search) and Windows' recent files
+  drives.rs          drives: letters, labels, capacity, cloud drives
+  storage.rs         storage scan (parallel, folders-only tree), categories, Recycle Bin, deleting
   colors.rs          colour parsing, formats and picked-colour history
   media.rs           Now Playing: Windows media sessions, album art (WIC), output level meter
   typing.rs          typing test: words, scoring, personal bests
@@ -265,6 +279,7 @@ src/
     window.rs        launcher window state, message handling, keyboard/mouse
     paint.rs         launcher rendering
     settings.rs      Settings window (custom-drawn controls, hotkey recorder)
+    storage.rs       Storage window (drive overview, folder browser, bulk delete)
     draw.rs          shared GDI primitives, anti-aliased shapes, fonts
     fidget.rs        fidget mode (shake detection, particle physics) and the shared click-through overlay
     solar.rs         Solar System on the desktop: particle-clump planets, pixel interface, launcher star
@@ -300,6 +315,7 @@ The UI renders any `Item` (title, subtitle, accessory label, app icon or Fluent 
 - [x] Draggable launcher and fidget mode (shake it to dissolve the letters into orbiting pixels)
 - [x] File search, colour picker, top bar, appearance customisation, modules (0.3 “Charpy”)
 - [x] Now Playing (Spotify and any media player) in the top bar, Greek letter hotkey, typing test, Solar System (0.4 “Newton”)
+- [x] File search across every drive, OneDrive and Google Drive; Storage window with drive overview and bulk clean-up (0.5 “Shannon”)
 - [ ] Google search fallback ("Search Google for …")
 - [ ] Ask AI (inline answer view)
 - [ ] Actions panel (`Ctrl+K`): run as admin, open file location, copy path

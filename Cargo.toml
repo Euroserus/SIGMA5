@@ -1,6 +1,6 @@
 [package]
 name = "sigma5"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 description = "SIGMA5 (S5) - a fast, lightweight launcher for Windows"
 build = "build.rs"

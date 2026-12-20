@@ -41,8 +41,14 @@ pub const MODULES: &[ModuleInfo] = &[
     ModuleInfo {
         id: "files",
         name: "File Search",
-        description: "Fuzzy-find files and folders in your user folder, plus recent files",
+        description: "Fuzzy-find files and folders on every drive, OneDrive and Google Drive, plus recent files",
         glyph: '\u{E8B7}',
+    },
+    ModuleInfo {
+        id: "storage",
+        name: "Storage",
+        description: "See what's filling each drive, and clear big files, caches and downloads in bulk",
+        glyph: '\u{EDA2}',
     },
     ModuleInfo {
         id: "colors",
@@ -141,6 +147,7 @@ pub enum Command {
     TypingTest,
     GreekLetters,
     SolarSystem,
+    Storage,
 }
 
 /// What Enter does on a WinGet package.
@@ -258,6 +265,7 @@ pub struct Registry {
     pub typing: commands::CommandsProvider,
     pub greek: commands::CommandsProvider,
     pub solar: commands::CommandsProvider,
+    pub storage: commands::CommandsProvider,
     /// Module ids turned off in settings.
     pub disabled: Vec<String>,
 }
@@ -275,13 +283,14 @@ impl Registry {
             typing: commands::TYPING,
             greek: commands::GREEK,
             solar: commands::SOLAR,
+            storage: commands::STORAGE,
             disabled: Vec::new(),
         }
     }
 
     fn enabled(&self) -> Vec<&dyn Provider> {
-        let all: [&dyn Provider; 10] = [
-            &self.apps, &self.files, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
+        let all: [&dyn Provider; 11] = [
+            &self.apps, &self.files, &self.storage, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
             &self.winget, &self.commands,
         ];
         all.into_iter().filter(|p| !self.disabled.iter().any(|d| d == p.id())).collect()

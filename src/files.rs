@@ -1,5 +1,12 @@
-//! File search: an in-memory index of the user's folders, plus Windows'
-//! Recent Files list.
+//! File search: an in-memory index of the user's files across every drive,
+//! plus Windows' Recent Files list.
+//!
+//! What gets indexed: the user folder first (Desktop, Documents, OneDrive…),
+//! then cloud drives (Google Drive), then the rest of every internal drive.
+//! Places nobody searches for files are skipped: Windows, Program Files,
+//! AppData, caches and build outputs, and the insides of installed apps and
+//! games (their folders are listed, not every file in them). Logs, DLLs and
+//! similar noise files are left out everywhere.
 //!
 //! Built for speed and a small footprint:
 //! - The index is built on a background thread (`std::fs::read_dir`, which
@@ -15,14 +22,72 @@ use std::path::{Path, PathBuf};
 
 use crate::fuzzy::Query;
 
-/// Hard cap on indexed entries (about 6 MB of memory at most).
-pub const MAX_ENTRIES: usize = 250_000;
+/// Hard cap on indexed entries (about 20 MB of memory at most).
+pub const MAX_ENTRIES: usize = 600_000;
 /// Folders deeper than this below a root are not indexed.
-const MAX_DEPTH: usize = 14;
+const MAX_DEPTH: usize = 16;
 const NO_PARENT: u32 = u32::MAX;
 
-/// Folder names never indexed (build outputs, caches, VCS internals).
-const SKIP_DIRS: &[&str] = &["node_modules", "__pycache__", "$recycle.bin", "system volume information"];
+/// Folder names never indexed, anywhere (caches, packages, VCS internals).
+const SKIP_DIRS: &[&str] = &[
+    "node_modules", "__pycache__", "site-packages", "$recycle.bin", "system volume information", "appdata",
+    "windowsapps", "shadercache", "$windows.~bt", "$windows.~ws", "$winreagent", "$sysreset", "config.msi",
+];
+
+/// Folders at the top of a drive that hold Windows and installed programs.
+const DRIVE_SKIP: &[&str] = &[
+    "windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs",
+    "msocache", "intel", "amd", "nvidia", "drivers", "onedrivetemp", "inetpub", "swsetup", "esd",
+];
+
+/// Folders whose subfolders are installed games or apps: each install is
+/// listed by name, but nothing inside it is.
+const LIBRARIES: &[&str] = &["epic games", "xboxgames", "gog games", "riot games", "ea games"];
+
+/// Built-in profiles under `C:\Users`.
+const USERS_SKIP: &[&str] = &["default", "default user", "public", "all users"];
+
+/// File types that are never what someone is looking for.
+const NOISE_EXT: &[&str] = &[
+    "dll", "sys", "pdb", "obj", "o", "pch", "ilk", "idb", "tlog", "log", "etl", "tmp", "mui", "pyc", "dmp", "blf",
+    "regtrans-ms", "lastbuildstate", "cat", "mum",
+];
+
+/// Cloud folders are listed for at most this long per build: every folder
+/// listing there can be a network round trip (Google Drive's "Other
+/// computers" backups take up to seconds each).
+const CLOUD_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// A folder to index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Root {
+    pub path: PathBuf,
+    /// On a cloud drive: walked last, within `CLOUD_BUDGET`.
+    pub cloud: bool,
+}
+
+impl Root {
+    #[cfg(test)]
+    pub fn local(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), cloud: false }
+    }
+}
+
+/// How a folder's contents are indexed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Walk {
+    Normal,
+    /// The top of a drive: Windows and Program Files are skipped.
+    DriveRoot,
+    /// `C:\Users`: the built-in profiles are skipped.
+    Users,
+    /// Steam's `steamapps`: only `common` (the installed games) matters.
+    SteamApps,
+    /// Each subfolder is an install: list it, don't go inside.
+    Library,
+    /// List nothing inside.
+    Leaf,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -37,7 +102,7 @@ struct Entry {
     mtime: u32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FileIndex {
     entries: Vec<Entry>,
     names: String,
@@ -170,42 +235,61 @@ impl FileIndex {
         p
     }
 
-    /// Walks `roots` (breadth-first, so shallow files are kept if the cap is hit).
-    pub fn build(roots: &[PathBuf]) -> Self {
+    /// Indexes `roots` in one go (see [`FileIndex::add`]).
+    #[cfg(test)]
+    pub fn build(roots: &[Root]) -> Self {
         let mut idx = FileIndex::default();
-        let mut queue = std::collections::VecDeque::new();
-        for r in roots {
-            if !r.is_dir() || idx.roots.iter().any(|x| r.starts_with(x)) {
+        idx.add(roots, roots);
+        idx
+    }
+
+    /// Walks `roots` in order, each breadth-first (so shallow files are kept
+    /// if the cap is hit). A folder that is also one of `all` is walked only
+    /// as its own root. Cloud roots share one `CLOUD_BUDGET`.
+    pub fn add(&mut self, roots: &[Root], all: &[Root]) {
+        let mut cloud_deadline = None;
+        'roots: for root in roots {
+            let r = &root.path;
+            if !r.is_dir() || self.roots.iter().any(|x| r.starts_with(x)) {
                 continue; // missing, or already covered by an earlier root
             }
-            let id = idx.push(NO_PARENT, &r.to_string_lossy(), true, 0);
-            idx.roots.push(r.clone());
-            queue.push_back((id, r.clone(), 0usize));
-        }
-        while let Some((dir_id, dir, depth)) = queue.pop_front() {
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for de in rd.flatten() {
-                if idx.entries.len() >= MAX_ENTRIES {
-                    idx.truncated = true;
-                    return idx;
+            let id = self.push(NO_PARENT, &r.to_string_lossy(), true, 0);
+            self.roots.push(r.clone());
+            let walk = if r.parent().is_none() { Walk::DriveRoot } else { Walk::Normal };
+            let mut queue = std::collections::VecDeque::from([(id, r.clone(), 0usize, walk)]);
+            while let Some((dir_id, dir, depth, walk)) = queue.pop_front() {
+                if root.cloud && std::time::Instant::now() > *cloud_deadline.get_or_insert_with(|| std::time::Instant::now() + CLOUD_BUDGET) {
+                    break 'roots;
                 }
-                let Ok(md) = de.metadata() else { continue };
-                let name = de.file_name();
-                let name = name.to_string_lossy();
-                if !keep(&name, &md, depth == 0) {
-                    continue;
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                let list: Vec<(std::fs::DirEntry, std::fs::Metadata)> =
+                    rd.flatten().filter_map(|de| Some((de.metadata().ok()?, de))).map(|(m, d)| (d, m)).collect();
+                if walk == Walk::Normal && depth > 0 && is_install(&list) {
+                    continue; // the folder is listed, its insides aren't
                 }
-                let is_dir = md.is_dir();
-                let mtime = md.modified().map(minutes).unwrap_or(0);
-                let id = idx.push(dir_id, &name, is_dir, mtime);
-                if is_dir && depth + 1 < MAX_DEPTH {
-                    queue.push_back((id, de.path(), depth + 1));
+                for (de, md) in list {
+                    if self.entries.len() >= MAX_ENTRIES {
+                        self.truncated = true;
+                        break 'roots;
+                    }
+                    let name = de.file_name();
+                    let name = name.to_string_lossy();
+                    let Some(child) = classify(&name, &md, walk) else { continue };
+                    let is_dir = md.is_dir();
+                    let path = is_dir.then(|| de.path());
+                    if path.as_ref().is_some_and(|p| all.iter().any(|x| x.path.as_os_str().eq_ignore_ascii_case(p.as_os_str()))) {
+                        continue; // indexed as a root of its own
+                    }
+                    let mtime = md.modified().map(minutes).unwrap_or(0);
+                    let id = self.push(dir_id, &name, is_dir, mtime);
+                    if let Some(p) = path.filter(|_| child != Walk::Leaf && depth + 1 < MAX_DEPTH) {
+                        queue.push_back((id, p, depth + 1, child));
+                    }
                 }
             }
         }
-        idx.entries.shrink_to_fit();
-        idx.names.shrink_to_fit();
-        idx
+        self.entries.shrink_to_fit();
+        self.names.shrink_to_fit();
     }
 
     /// Best `limit` matches for `q`, best first. Prefers names over folders,
@@ -270,37 +354,93 @@ fn push_top(list: &mut Vec<(i32, u32)>, n: usize, s: i32, i: u32) {
     list.truncate(n);
 }
 
-/// Whether to index an entry: no hidden/system items, dot-folders, caches,
-/// or the profile's AppData.
-fn keep(name: &str, md: &std::fs::Metadata, at_root: bool) -> bool {
+/// Whether to index an entry, and if it's a folder, how to walk it. No
+/// hidden/system items, dot-folders, links, caches or noise files.
+fn classify(name: &str, md: &std::fs::Metadata, walk: Walk) -> Option<Walk> {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN: u32 = 0x2;
     const SYSTEM: u32 = 0x4;
     const TEMPORARY: u32 = 0x100;
     let a = md.file_attributes();
-    if a & (HIDDEN | SYSTEM | TEMPORARY) != 0 || name.starts_with('.') || name.starts_with('~') {
-        return false;
+    if a & (HIDDEN | SYSTEM | TEMPORARY) != 0 || name.starts_with('.') || name.starts_with('~') || md.file_type().is_symlink() {
+        return None;
     }
-    if md.is_dir() {
-        let lower = name.to_ascii_lowercase();
-        if SKIP_DIRS.contains(&lower.as_str()) || (at_root && lower == "appdata") {
-            return false;
-        }
+    if !md.is_dir() {
+        let noise = name.rsplit_once('.').is_some_and(|(_, ext)| NOISE_EXT.iter().any(|n| n.eq_ignore_ascii_case(ext)));
+        return (!noise).then_some(Walk::Leaf);
     }
-    true
+    let lower = name.to_ascii_lowercase();
+    let lower = lower.as_str();
+    if SKIP_DIRS.contains(&lower) {
+        return None;
+    }
+    match walk {
+        Walk::DriveRoot if DRIVE_SKIP.contains(&lower) => None,
+        Walk::DriveRoot if lower == "users" => Some(Walk::Users),
+        Walk::Users if USERS_SKIP.contains(&lower) => None,
+        Walk::SteamApps if lower != "common" => None,
+        Walk::SteamApps => Some(Walk::Library),
+        Walk::Library | Walk::Leaf => Some(Walk::Leaf),
+        _ if lower == "steamapps" => Some(Walk::SteamApps),
+        _ if LIBRARIES.contains(&lower) => Some(Walk::Library),
+        _ => Some(Walk::Normal),
+    }
 }
 
-/// Folders indexed by default: the user profile (Desktop, Documents,
-/// Downloads, OneDrive, …), plus any extra folders from settings.
-pub fn default_roots(extra: &[String]) -> Vec<PathBuf> {
-    let mut roots: Vec<PathBuf> = Vec::new();
+/// An installed program or game, a cache or a build output: a folder of
+/// DLLs or game data packs, or one marked as a cache (CACHEDIR.TAG, which
+/// Rust and others write, or a Python venv).
+fn is_install(list: &[(std::fs::DirEntry, std::fs::Metadata)]) -> bool {
+    const PACKS: &[&str] = &["dll", "pak", "uasset", "ucas", "utoc", "assets", "bundle", "vpk", "forge", "bsa", "ba2"];
+    let mut packs = 0;
+    for (de, md) in list {
+        if md.is_dir() {
+            continue;
+        }
+        let name = de.file_name();
+        let name = name.to_string_lossy();
+        if name.eq_ignore_ascii_case("CACHEDIR.TAG") || name.eq_ignore_ascii_case("pyvenv.cfg") {
+            return true;
+        }
+        if name.rsplit_once('.').is_some_and(|(_, ext)| PACKS.iter().any(|p| p.eq_ignore_ascii_case(ext))) {
+            packs += 1;
+            if packs >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Folders indexed, most important first (so they're kept if the cap is
+/// hit): the user profile (Desktop, Documents, Downloads, OneDrive…), extra
+/// folders from settings, every internal drive, then cloud drives (Google
+/// Drive's My Drive before shared drives and other computers' backups).
+pub fn default_roots(extra: &[String]) -> Vec<Root> {
+    let mut roots: Vec<Root> = Vec::new();
+    let mut add = |path: PathBuf, cloud: bool| {
+        if !path.as_os_str().is_empty() && !roots.iter().any(|r| r.path == path) {
+            roots.push(Root { path, cloud });
+        }
+    };
     if let Some(home) = std::env::var_os("USERPROFILE") {
-        roots.push(PathBuf::from(home));
+        add(PathBuf::from(home), false);
     }
     for e in extra {
-        let p = PathBuf::from(e.trim());
-        if !e.trim().is_empty() && !roots.contains(&p) {
-            roots.push(p);
+        add(PathBuf::from(e.trim()), false);
+    }
+    let drives = crate::drives::list();
+    for d in drives.iter().filter(|d| d.kind == crate::drives::Kind::Fixed) {
+        add(d.root(), false);
+    }
+    for d in drives.iter().filter(|d| d.kind == crate::drives::Kind::Cloud) {
+        let Ok(rd) = std::fs::read_dir(d.root()) else { continue };
+        let mut tops: Vec<(std::fs::DirEntry, std::fs::Metadata)> =
+            rd.flatten().filter_map(|de| Some((de.metadata().ok()?, de))).map(|(m, d)| (d, m)).collect();
+        tops.retain(|(de, md)| classify(&de.file_name().to_string_lossy(), md, Walk::Normal).is_some_and(|w| w != Walk::Leaf));
+        tops.sort_by_key(|(de, _)| !de.file_name().eq_ignore_ascii_case("My Drive"));
+        for (de, _) in tops {
+            add(de.path(), true);
         }
     }
     roots
@@ -424,7 +564,7 @@ mod tests {
     #[test]
     fn indexes_and_finds_files() {
         let root = tree();
-        let idx = FileIndex::build(&[root.clone()]);
+        let idx = FileIndex::build(&[Root::local(root.clone())]);
         // Root + Projects, Bracket v2, 2 files, Uni, Thermo, 2 files, notes.txt.
         assert_eq!(idx.len(), 10, "skips node_modules and dot-folders");
         let hits = idx.search(&Query::new("brkt mount"), 5);
@@ -434,6 +574,39 @@ mod tests {
         assert_eq!(hits[0].name, "Lab Report 3.docx");
         assert!(idx.search(&Query::new("index.js"), 5).is_empty());
         assert!(idx.search(&Query::new("thermo"), 5).iter().any(|h| h.is_dir && h.name == "Thermo"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn skips_installs_caches_and_noise() {
+        let root = std::env::temp_dir().join(format!("sigma5-files-rules-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for f in [
+            "SteamLibrary/steamapps/common/Elden Ring/Game/eldenring.exe",
+            "SteamLibrary/steamapps/shadercache/123/cache.bin",
+            "Epic Games/Fortnite/FortniteGame/Content/data.bin",
+            "Tools/Blender/a.dll",
+            "Tools/Blender/b.dll",
+            "Tools/Blender/c.dll",
+            "Tools/Blender/scripts/addon.py",
+            "Tools/notes.txt",
+            "Project/target/CACHEDIR.TAG",
+            "Project/target/debug/app.exe",
+            "Project/src/main.rs",
+            "Project/build.log",
+        ] {
+            let p = root.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"x").unwrap();
+        }
+        let idx = FileIndex::build(&[Root::local(root.clone())]);
+        let names: Vec<&str> = idx.entries.iter().skip(1).map(|e| idx.name(e)).collect();
+        for kept in ["Elden Ring", "Fortnite", "Blender", "notes.txt", "target", "main.rs"] {
+            assert!(names.contains(&kept), "{kept} should be indexed: {names:?}");
+        }
+        for skipped in ["Game", "eldenring.exe", "shadercache", "FortniteGame", "a.dll", "scripts", "debug", "build.log"] {
+            assert!(!names.contains(&skipped), "{skipped} should be skipped: {names:?}");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -466,14 +639,35 @@ mod tests {
     #[ignore]
     fn files_real() {
         let t = std::time::Instant::now();
-        let idx = FileIndex::build(&default_roots(&[]));
+        let roots = default_roots(&[]);
+        let idx = FileIndex::build(&roots);
         println!(
-            "indexed {} entries in {:.2} s (truncated: {}), ~{} KB",
+            "indexed {} entries in {:.2} s (truncated: {}), ~{} KB, roots {:?}",
             idx.len(),
             t.elapsed().as_secs_f64(),
             idx.truncated,
-            (idx.entries.capacity() * std::mem::size_of::<Entry>() + idx.names.capacity()) / 1024
+            (idx.entries.capacity() * std::mem::size_of::<Entry>() + idx.names.capacity()) / 1024,
+            idx.roots
         );
+        // Where the entries are: folders with the most indexed entries below them (3 levels deep).
+        let mut per: std::collections::HashMap<u32, usize> = Default::default();
+        for (i, _) in idx.entries.iter().enumerate() {
+            let mut chain = Vec::new();
+            let mut cur = i as u32;
+            while cur != NO_PARENT {
+                chain.push(cur);
+                cur = idx.entries[cur as usize].parent;
+            }
+            chain.reverse();
+            for &c in chain.iter().skip(1).take(4) {
+                *per.entry(c).or_default() += 1;
+            }
+        }
+        let mut top: Vec<(usize, u32)> = per.into_iter().map(|(k, v)| (v, k)).collect();
+        top.sort_by(|a, b| b.0.cmp(&a.0));
+        for (n, i) in top.iter().take(60) {
+            println!("{n:>8}  {}", idx.path(*i as usize).display());
+        }
         for q in ["sigma", "pdf", "readme", "cargo toml", "eng draw", "lab"] {
             let t = std::time::Instant::now();
             let hits = idx.search(&Query::new(q), 5);

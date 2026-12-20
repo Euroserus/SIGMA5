@@ -12,6 +12,7 @@ pub mod picker;
 pub mod pixfont;
 pub mod settings;
 pub mod solar;
+pub mod storage;
 pub mod theme;
 pub mod tray;
 pub mod window;
