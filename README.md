@@ -17,6 +17,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 - **File search** across every drive, OneDrive and Google Drive, with typo-tolerant fuzzy matching (`brkt mount` finds `bracket_mount.SLDPRT`), plus your recent files.
 - **System:** one place for power (battery health, plans and modes, CPU turbo, energy saver, refresh rate, Lenovo Legion modes, and profiles that switch when you plug in or unplug), colour (why your screens look different, and each one's colour profile), and a Task Manager-style view of what every program is using.
 - **Storage:** see what's filling each drive (games, videos, app data, caches, downloads…), then tick big files, caches and old downloads and send them all to the Recycle Bin at once.
+- **Quick Google search.** Every search ends with a *Search Google for …* row, so Enter is a search when nothing else matches. Start with `g` (`g beam deflection`) and the search goes to the top, ready to run.
 - **Colour picker** with a magnifying loupe, colour history, and `#hex` / `rgb()` / `hsl()` conversion as you type.
 - **Top bar** with a clock and live CPU, RAM, GPU, temperatures, battery, network and disk readings: pick and order them yourself.
 - **Now Playing:** what Spotify (or any player) is playing, with album art and a live waveform in the top bar; click it for play, pause, skip and seek.
@@ -26,7 +27,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 
 ### Releases
 
-Each release is named after a famous engineer or researcher. The current release is **0.6 “Watt”**, after James Watt, whose name became the unit of power: it brings the Power window. Before it came 0.5 “Shannon”, after Claude Shannon, whose information theory gave us the bit (whole-drive file search and Storage), 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
+Each release is named after a famous engineer or researcher. The current release is **0.8 “Berners-Lee”**, after Tim Berners-Lee, who invented the World Wide Web: it brings quick Google search. Before it came 0.7 “Maxwell”, after James Clerk Maxwell, who showed how colours mix from red, green and blue (the System window with its Colour page), 0.6 “Watt”, after James Watt, whose name became the unit of power (the Power window), 0.5 “Shannon”, after Claude Shannon, whose information theory gave us the bit (whole-drive file search and Storage), 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
 
 SIGMA5 updates itself: installed copies check GitHub every 12 hours and offer new versions in the launcher. One Enter downloads it, verifies its SHA-256 checksum and swaps it in, keeping your settings.
 
@@ -108,6 +109,10 @@ A strip above the search box with a clock, the date and live readings: CPU, RAM 
 ### Now Playing
 
 Shows what's playing in Spotify, a browser, or any app that appears in Windows' media controls, read through Windows itself (no sign-in or web API). Add *Now playing* to the top bar under Settings › Top Bar: it shows the album art, a little waveform driven by the player's actual audio output, and the track. Click it (or search *Now Playing*) for the full card: art, track and album, progress (click to seek), previous / play-pause / next, and a button to bring the player forward. **Space** plays or pauses and **← →** skip. *Play/Pause*, *Next Track* and *Previous Track* are commands too, so they can have hotkeys. Windows doesn't expose a player's queue, so there is no queue view. Nothing runs while the launcher is closed.
+
+### Web search
+
+Type anything and the last row is *Search Google for “…”*; with no other match it is the only row, so Enter searches. Start with `g ` (`g beam deflection`, any case) and that row jumps to the top and is selected, searching only the text after the `g`, even ahead of the calculator (`g 5 kg` searches for `5 kg`). Enter opens the results in your default browser; nothing is sent anywhere before that, and these searches are not kept in Recent. Turn it off under Settings › Modules.
 
 ### Greek letters
 
@@ -293,6 +298,7 @@ src/
   sysinfo.rs         top bar readings (CPU, RAM, GPU, temps, battery, network, disk)
   providers/         ── result sources ("plugins")
     mod.rs           Provider trait, Item, Action, Registry
+    web.rs           quick Google search row: query parsing and URL
     apps.rs          shell:AppsFolder indexer + icon extraction (background thread)
     commands.rs      SIGMA5's own commands
   ui/
@@ -338,7 +344,8 @@ The UI renders any `Item` (title, subtitle, accessory label, app icon or Fluent 
 - [x] Now Playing (Spotify and any media player) in the top bar, Greek letter hotkey, typing test, Solar System (0.4 “Newton”)
 - [x] File search across every drive, OneDrive and Google Drive; Storage window with drive overview and bulk clean-up (0.5 “Shannon”)
 - [x] Power window: battery health, profiles that switch on plug/unplug, Windows and Lenovo Legion modes, per-program CPU/GPU use (0.6 “Watt”)
-- [ ] Google search fallback ("Search Google for …")
+- [x] System window with Colour page (0.7 “Maxwell”)
+- [x] Quick Google search: a *Search Google for …* row, or `g <text>` (0.8 “Berners-Lee”)
 - [ ] Ask AI (inline answer view)
 - [ ] Actions panel (`Ctrl+K`): run as admin, open file location, copy path
 - [x] Calculator / unit conversions with dimensional analysis

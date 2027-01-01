@@ -1205,7 +1205,9 @@ impl Launcher {
                 Some(Row::Item(it)) => Some(it.key.clone()),
                 _ => None,
             }))
-            .flatten();
+            .flatten()
+            // The Google row, selected only because nothing else matched, gives way to late results.
+            .filter(|k| k != crate::providers::web::KEY || self.selected != self.rows.iter().position(Row::selectable));
         let q = Query::new(&self.query);
         self.list_message = None;
         match self.mode {
@@ -1296,6 +1298,20 @@ impl Launcher {
             };
             if let Some(c) = calc {
                 self.rows.splice(0..0, [Row::Header("Calculator"), Row::Calc(Box::new(c))]);
+            }
+        }
+        // Quick web search: last for an ordinary query, first (and selected) after "g ".
+        if self.mode == Mode::Root && self.pick_for.is_none() && self.config.config.module_enabled("web") {
+            if let Some(w) = crate::providers::web::parse(&self.query) {
+                let row = Row::Item(crate::providers::web::item(&w.text));
+                if w.explicit {
+                    self.rows.insert(0, row);
+                } else {
+                    if !self.rows.is_empty() {
+                        self.rows.push(Row::Header("Web"));
+                    }
+                    self.rows.push(row);
+                }
             }
         }
         self.relayout_rows();
@@ -2226,6 +2242,12 @@ impl Launcher {
                 self.flash_then_hide(idx);
                 return;
             }
+            Action::Web(url) => {
+                self.allow_foreground();
+                launch::open_url(url);
+                self.flash_then_hide(idx);
+                return;
+            }
             Action::OpenFile { path, .. } => {
                 let p = std::path::PathBuf::from(path);
                 self.allow_foreground();
@@ -2282,7 +2304,8 @@ impl Launcher {
             | Action::Color(_)
             | Action::CopyText(_)
             | Action::Suggest(_)
-            | Action::Greek { .. } => {}
+            | Action::Greek { .. }
+            | Action::Web(_) => {}
         }
     }
 

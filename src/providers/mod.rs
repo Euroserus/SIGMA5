@@ -6,6 +6,7 @@
 
 pub mod apps;
 pub mod commands;
+pub mod web;
 
 use crate::fuzzy::Query;
 use crate::history::History;
@@ -61,6 +62,12 @@ pub const MODULES: &[ModuleInfo] = &[
         name: "Colour Picker",
         description: "Pick any colour on screen; type #hex, rgb() or hsl() to convert",
         glyph: '\u{E790}',
+    },
+    ModuleInfo {
+        id: "web",
+        name: "Web Search",
+        description: "A Search Google row under your results; start with g (g beam deflection) to search straight away",
+        glyph: '\u{E774}',
     },
     ModuleInfo {
         id: "topbar",
@@ -188,6 +195,8 @@ pub enum Action {
     Suggest(String),
     /// A Greek letter: Enter copies the small letter, Shift+Enter the capital.
     Greek { lower: char, upper: char },
+    /// Open this https:// search URL in the browser.
+    Web(String),
 }
 
 impl Action {
@@ -208,6 +217,7 @@ impl Action {
             Action::CopyText(_) => "Copy",
             Action::Suggest(_) => "Send Suggestion",
             Action::Greek { .. } => "Copy",
+            Action::Web(_) => "Search Google",
         }
     }
 }

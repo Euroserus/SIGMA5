@@ -207,6 +207,87 @@ accent_color = \"#FF8800\"
 }
 
 impl Launcher {
+    /// The web-search row, if present: (index, url).
+    fn web_row(&self) -> Vec<(usize, String)> {
+        let mut v = Vec::new();
+        for (i, r) in self.rows.iter().enumerate() {
+            if let Row::Item(it) = r {
+                if let Action::Web(u) = &it.action {
+                    v.push((i, u.clone()));
+                }
+            }
+        }
+        v
+    }
+}
+
+#[test]
+#[ignore]
+fn web_search_rows() {
+    let dir = std::env::var("SIGMA5_SNAP_DIR").ok().map(std::path::PathBuf::from);
+    run("web", BASE_CONFIG, move |ui| {
+        ui.test_show();
+        pump(2500);
+        ui.type_query("lab");
+        let w = ui.web_row();
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0].0, ui.rows.len() - 1, "web row last");
+        assert!(w[0].1.ends_with("?q=lab"));
+        assert!(ui.rows.len() > 2, "normal results still present");
+        if let Some(d) = &dir {
+            ui.snapshot(&d.join("web-1-normal.png"));
+        }
+        ui.type_query("qzxjvkwpq");
+        let w = ui.web_row();
+        assert_eq!(ui.rows.iter().filter(|r| r.selectable()).count(), 1);
+        assert_eq!(ui.selected, Some(w[0].0));
+        // Files found after typing take the selection back from the lone Google row.
+        let files = ui.files.take();
+        ui.type_query("zqxbracket");
+        assert_eq!(ui.selected, Some(ui.web_row()[0].0));
+        let late = std::env::temp_dir().join(format!("sigma5-late-{}", std::process::id()));
+        std::fs::create_dir_all(&late).unwrap();
+        std::fs::write(late.join("zqxbracket.txt"), "x").unwrap();
+        ui.files = Some(crate::files::FileIndex::build(&[crate::files::Root::local(&late)]).into());
+        ui.refresh_rows(true);
+        assert!(matches!(ui.selected_action(), Some(Action::OpenFile { .. })), "late file selected");
+        // ...but a Google row the user chose stays selected.
+        let web = ui.web_row()[0].0;
+        ui.selected = Some(web);
+        ui.refresh_rows(true);
+        assert_eq!(ui.selected, Some(web));
+        let _ = std::fs::remove_dir_all(&late);
+        ui.files = files;
+        ui.type_query("g beam deflection");
+        let w = ui.web_row();
+        assert_eq!(w, vec![(0, "https://www.google.com/search?q=beam%20deflection".to_string())]);
+        assert_eq!(ui.selected, Some(0));
+        ui.type_query("G 5 kg");
+        assert_eq!(ui.web_row()[0].0, 0, "explicit g beats the calculator");
+        assert_eq!(ui.selected, Some(0));
+        assert!(ui.rows.iter().any(|r| matches!(r, Row::Calc(_))), "calculator kept below");
+        ui.type_query("g");
+        let w = ui.web_row();
+        assert!(w[0].1.ends_with("?q=g") && w[0].0 == ui.rows.len() - 1);
+        ui.type_query("g beam deflection");
+        if let Some(d) = &dir {
+            ui.snapshot(&d.join("web-2-g-prefix.png"));
+        }
+        ui.type_query("");
+        assert!(ui.web_row().is_empty());
+    });
+    let off = BASE_CONFIG.replace("[\"clipboard\"]", "[\"clipboard\", \"web\"]");
+    run("web-off", &off, |ui| {
+        ui.test_show();
+        pump(300);
+        for q in ["lab", "g beam deflection", "qzxjvkwpq"] {
+            ui.type_query(q);
+            assert!(ui.web_row().is_empty(), "web off: {q}");
+        }
+    });
+}
+
+impl Launcher {
     /// Pretends a track is playing (with gradient "album art" and some level history).
     pub fn test_media(&mut self, playing: bool) {
         let n = 256;
