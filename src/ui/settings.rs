@@ -1758,6 +1758,8 @@ impl Settings {
             let desc = match info.id {
                 "media" if !self.cfg().module_enabled("media") => "Turn on Now Playing under Modules to see it",
                 "media" => "Spotify or whatever's playing; click it for controls",
+                "n5" if !self.cfg().module_enabled("n5") => "Turn on N5 under Modules to see it",
+                "n5" => "How many things need you in N5; click to see them (hidden unless N5 is installed)",
                 "cpu_temp" => "Where Windows exposes an ACPI thermal zone; many laptops don't",
                 "gpu_temp" => "NVIDIA GPUs (through the driver)",
                 "net" => "Download and upload, all adapters",

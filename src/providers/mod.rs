@@ -6,6 +6,7 @@
 
 pub mod apps;
 pub mod commands;
+pub mod n5;
 pub mod web;
 
 use crate::fuzzy::Query;
@@ -68,6 +69,12 @@ pub const MODULES: &[ModuleInfo] = &[
         name: "Web Search",
         description: "A Search Google row under your results; start with g (g beam deflection) to search straight away",
         glyph: '\u{E774}',
+    },
+    ModuleInfo {
+        id: "n5",
+        name: "N5",
+        description: "Jump to an N5 project, leave it a message (n5 <project> <message>) and see what needs you; only shows if N5 is installed",
+        glyph: '\u{E7C1}',
     },
     ModuleInfo {
         id: "topbar",
@@ -197,6 +204,8 @@ pub enum Action {
     Greek { lower: char, upper: char },
     /// Open this https:// search URL in the browser.
     Web(String),
+    /// Ask N5 (or the shell, for its folder and links) to open something; `dim` rows are greyed.
+    N5 { op: crate::n5::Op, dim: bool },
 }
 
 impl Action {
@@ -218,6 +227,7 @@ impl Action {
             Action::Suggest(_) => "Send Suggestion",
             Action::Greek { .. } => "Copy",
             Action::Web(_) => "Search Google",
+            Action::N5 { op, .. } => op.verb(),
         }
     }
 }
@@ -273,6 +283,7 @@ impl Row {
 /// All providers, in the order their sections appear when browsing.
 pub struct Registry {
     pub apps: apps::AppsProvider,
+    pub n5: n5::N5Provider,
     pub commands: commands::CommandsProvider,
     pub winget: commands::CommandsProvider,
     pub clipboard: commands::CommandsProvider,
@@ -292,6 +303,7 @@ impl Registry {
     pub fn new() -> Self {
         Self {
             apps: apps::AppsProvider::new(),
+            n5: n5::N5Provider::default(),
             commands: commands::SIGMA5,
             winget: commands::WINGET,
             clipboard: commands::CLIPBOARD,
@@ -308,8 +320,8 @@ impl Registry {
     }
 
     fn enabled(&self) -> Vec<&dyn Provider> {
-        let all: [&dyn Provider; 12] = [
-            &self.apps, &self.files, &self.storage, &self.system, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
+        let all: [&dyn Provider; 13] = [
+            &self.apps, &self.n5, &self.files, &self.storage, &self.system, &self.colors, &self.clipboard, &self.media, &self.typing, &self.solar, &self.greek,
             &self.winget, &self.commands,
         ];
         all.into_iter().filter(|p| !self.disabled.iter().any(|d| d == p.id())).collect()

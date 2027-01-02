@@ -103,3 +103,5 @@ pub const WM_APP_OPEN_TYPING: u32 = WM_APP + 31;
 pub const WM_APP_TYPING_MENU: u32 = WM_APP + 32;
 /// The launcher's orbiting star was clicked: LPARAM = its screen centre (x, y as i16 pair).
 pub const WM_APP_OPEN_SOLAR: u32 = WM_APP + 33;
+/// A start of N5 finished: LPARAM = Box<Result<(), String>>.
+pub const WM_APP_N5_DONE: u32 = WM_APP + 34;

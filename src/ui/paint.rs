@@ -76,7 +76,7 @@ pub fn paint(ui: &mut Launcher) {
             IntersectClipRect(dc, dirty.left, dirty.top, dirty.right, dirty.bottom);
         }
         draw::set_corner_cap(ui.s(ui.theme.radius));
-        ui.zones.borrow_mut().retain(|(_, z)| *z != Zone::MediaChip);
+        ui.zones.borrow_mut().retain(|(_, z)| !matches!(z, Zone::MediaChip | Zone::N5Chip));
         draw_top_bar(ui, dc, w);
         draw_frame(dc, w, h, ui.s(ui.theme.frame_w).max(ui.theme.frame_w.min(1)), ui.theme.frame);
         unsafe {
@@ -217,6 +217,12 @@ fn draw_top_bar(ui: &Launcher, dc: HDC, w: i32) {
             }
             continue;
         }
+        if id == "n5" {
+            if let Some(v) = ui.n5.view.as_ref().filter(|_| ui.config_module_on("n5")) {
+                x = draw_n5_chip(ui, dc, v, x, h, w - ui.s(14)) + gap;
+            }
+            continue;
+        }
         let Some((glyph, label, value, meter)) = top_item(ui, id, tb) else { continue };
         let rc = RECT { left: x, top: 0, right: w - ui.s(10), bottom: h };
         let gw = ui.s(14);
@@ -241,6 +247,22 @@ fn draw_top_bar(ui: &Launcher, dc: HDC, w: i32) {
         }
         x += gap;
     }
+}
+
+/// N5's reading in the top bar (purple when something needs you); a click opens what's waiting.
+/// Returns its right edge.
+fn draw_n5_chip(ui: &Launcher, dc: HDC, v: &crate::n5::View, x0: i32, h: i32, max_right: i32) -> i32 {
+    let t = &ui.theme;
+    let (label, alert) = crate::n5::chip(v);
+    let col = if alert { t.accent } else { t.subtext };
+    let gw = ui.s(14);
+    text(dc, "\u{E7C1}", &RECT { left: x0, top: 0, right: x0 + gw, bottom: h }, ui.fonts.kbd_glyph, col, DT_CENTER);
+    let x = x0 + gw + ui.s(6);
+    let tw = text_width(dc, &label, ui.fonts.small).min((max_right - x).max(0));
+    text(dc, &label, &RECT { left: x, top: 0, right: x + tw, bottom: h }, ui.fonts.small, col, DT_LEFT | DT_END_ELLIPSIS);
+    let right = x + tw;
+    ui.zones.borrow_mut().push((RECT { left: x0 - ui.s(6), top: 0, right: right + ui.s(6), bottom: h }, Zone::N5Chip));
+    right
 }
 
 // ----- Now Playing ------------------------------------------------------------
@@ -836,7 +858,8 @@ fn draw_list(ui: &Launcher, dc: HDC) {
                 let max_right = acc_rc.left - ui.s(16);
                 let title_w = text_width(dc, &it.title, ui.fonts.title).min(max_right - tx);
                 let trc = RECT { left: tx, right: tx + title_w, ..rc };
-                text(dc, &it.title, &trc, ui.fonts.title, t.text, DT_LEFT | DT_END_ELLIPSIS);
+                let dim = matches!(it.action, crate::providers::Action::N5 { dim: true, .. });
+                text(dc, &it.title, &trc, ui.fonts.title, if dim { t.subtext } else { t.text }, DT_LEFT | DT_END_ELLIPSIS);
                 if !it.subtitle.is_empty() && tx + title_w + ui.s(10) < max_right {
                     let src = RECT { left: tx + title_w + ui.s(10), right: max_right, ..rc };
                     text(dc, &it.subtitle, &src, ui.fonts.small, t.subtext, DT_LEFT | DT_END_ELLIPSIS);

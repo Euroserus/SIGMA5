@@ -336,7 +336,7 @@ impl Config {
         ));
         let items: Vec<String> = self.top_bar.items.iter().map(|i| format!("{i:?}")).collect();
         out.push_str(&format!(
-            "\n# Top bar (the \"topbar\" module), left to right. Components: clock, date, media, cpu,\n\
+            "\n# Top bar (the \"topbar\" module), left to right. Components: clock, date, media, n5, cpu,\n\
              # ram, gpu, cpu_temp, gpu_temp, battery, net, disk.\n\
              [top_bar]\nitems = [{}]\nclock_24h = {}\nshow_seconds = {}\n",
             items.join(", "),

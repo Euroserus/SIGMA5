@@ -37,6 +37,12 @@ impl History {
         Self { map, path }
     }
 
+    /// A history that remembers nothing and saves nowhere.
+    #[cfg(test)]
+    pub fn empty() -> Self {
+        Self { map: HashMap::new(), path: PathBuf::new() }
+    }
+
     pub fn record(&mut self, key: &str) {
         let e = self.map.entry(key.to_string()).or_insert(Entry { count: 0, last: 0 });
         e.count = e.count.saturating_add(1);

@@ -40,7 +40,7 @@ use super::input;
 use super::{
     WM_APP_APP_PICKED, WM_APP_CHECK_UPDATE, WM_APP_CLEAR_HISTORY, WM_APP_CONFIG_CHANGED, WM_APP_DRAG_BEGIN,
     WM_APP_COLOR_PICKED, WM_APP_DRAG_END, WM_APP_SYSINFO, WM_APP_FIDGET_CHAR, WM_APP_FIDGET_FRAME, WM_APP_FILES, WM_APP_PICK_APP, WM_APP_UPDATE, WM_APP_WINGET, WM_APP_WINKEY,
-    WM_APP_MEDIA, WM_APP_OPEN_SOLAR, WM_APP_OPEN_TYPING, WM_APP_TYPE_CHAR, WM_APP_TYPING_MENU,
+    WM_APP_MEDIA, WM_APP_N5_DONE, WM_APP_OPEN_SOLAR, WM_APP_OPEN_TYPING, WM_APP_TYPE_CHAR, WM_APP_TYPING_MENU,
 };
 use super::fidget::{Fidget, Pacer, Shake};
 use super::theme::{self, Theme, metrics as m};
@@ -151,6 +151,7 @@ enum PageKeys {
 /// Clickable parts of custom-drawn pages and the top bar (rebuilt on paint).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Zone {
+    N5Chip,
     MediaChip,
     MediaPrev,
     MediaPlay,
@@ -310,6 +311,13 @@ pub struct Launcher {
     pub media: Option<crate::media::NowPlaying>,
     pub art: Option<ArtBitmap>,
     media_worker: Option<crate::media::Media>,
+    /// N5's status file, read only while the launcher is shown.
+    pub n5: crate::n5::Watcher,
+    /// N5 is being started (for this row, if any); more launches wait for it.
+    n5_busy: Option<Option<usize>>,
+    /// What tests' launches would have started (nothing is ever started headless).
+    #[cfg(test)]
+    pub n5_launched: Vec<crate::n5::Op>,
     meter: Option<crate::media::Meter>,
     pub levels: crate::media::Levels,
     /// The typing test on screen, its saved bests, and whether the last run was a best.
@@ -726,6 +734,10 @@ impl Launcher {
             media: None,
             art: None,
             media_worker: None,
+            n5: crate::n5::Watcher::new(),
+            n5_busy: None,
+            #[cfg(test)]
+            n5_launched: Vec::new(),
             meter: None,
             levels: Default::default(),
             typing: None,
@@ -962,6 +974,10 @@ impl Launcher {
         self.taken.clear();
         self.register_app_hotkeys(&cfg);
         self.registry.disabled = cfg.disabled_modules.clone();
+        if !cfg.module_enabled("n5") {
+            self.n5.clear();
+            self.registry.n5.set_view(None, 0);
+        }
         // File Search: free the index when off; rebuild when its folders change.
         if !cfg.module_enabled("files") {
             self.files = None;
@@ -1199,7 +1215,30 @@ impl Launcher {
         }
     }
 
+    /// Looks at N5's status file (only while the module is on). True if what it shows changed.
+    fn n5_sync(&mut self, force: bool) -> bool {
+        if !self.config.config.module_enabled("n5") {
+            return false;
+        }
+        let changed = self.n5.poll(force);
+        if changed || force {
+            self.registry.n5.set_view(self.n5.view.as_ref(), (self.n5.clock)());
+        }
+        changed
+    }
+
+    /// Once a second while shown: if N5's state changed, the rows follow it (a selection the
+    /// user moved stays put).
+    fn n5_tick(&mut self, force: bool) {
+        if self.n5_sync(force) && self.mode == Mode::Root {
+            let user_moved = self.selected != self.rows.iter().position(Row::selectable);
+            self.refresh_rows(user_moved);
+        }
+    }
+
     fn refresh_rows(&mut self, keep_selection: bool) {
+        // Still on the top result (which is never a choice the user made)?
+        let was_default = self.selected == self.rows.iter().position(Row::selectable);
         let prev_key = keep_selection
             .then(|| self.selected.and_then(|i| match self.rows.get(i) {
                 Some(Row::Item(it)) => Some(it.key.clone()),
@@ -1314,6 +1353,33 @@ impl Launcher {
                 }
             }
         }
+        // N5: "n5 ..." rows lead everything, the calculator included.
+        let mut n5_first = false;
+        if self.mode == Mode::Root && self.pick_for.is_none() && self.config.config.module_enabled("n5") {
+            if let Some(items) = self.registry.n5.query_rows(&self.query).filter(|i| !i.is_empty()) {
+                let before = self.rows.len();
+                self.rows.retain(|r| !matches!(r, Row::Item(it) if items.iter().any(|n| n.key == it.key)));
+                if self.rows.len() != before {
+                    // Headers whose rows all went.
+                    let rows = std::mem::take(&mut self.rows);
+                    for (i, r) in rows.iter().enumerate() {
+                        if !matches!(r, Row::Header(_)) || matches!(rows.get(i + 1), Some(Row::Item(_) | Row::Calc(_))) {
+                            self.rows.push(r.clone());
+                        }
+                    }
+                }
+                let n = items.len() + 1;
+                self.rows.splice(0..0, std::iter::once(Row::Header("N5")).chain(items.into_iter().map(Row::Item)));
+                // Only the Google row left: it gets its own heading, as it does under other results.
+                if matches!(self.rows.get(n), Some(Row::Item(_))) {
+                    self.rows.insert(n, Row::Header("Web"));
+                }
+                n5_first = true;
+            }
+        }
+        // A late refresh puts the user's own choice back, but a top result they never chose
+        // gives way to N5's rows.
+        let prev_key = prev_key.filter(|_| !(n5_first && was_default));
         self.relayout_rows();
         let first = self.rows.iter().position(Row::selectable);
         self.selected = prev_key
@@ -1956,6 +2022,7 @@ impl Launcher {
             }
         }
         self.reset_on_show = false;
+        self.n5_sync(true);
         self.refresh_rows(false);
         unsafe {
             SendMessageW(self.edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
@@ -2248,6 +2315,13 @@ impl Launcher {
                 self.flash_then_hide(idx);
                 return;
             }
+            Action::N5 { op, .. } => {
+                if crate::providers::n5::remembers(&key) {
+                    self.history.record(&key);
+                }
+                self.n5_run(op.clone(), Some(idx));
+                return;
+            }
             Action::OpenFile { path, .. } => {
                 let p = std::path::PathBuf::from(path);
                 self.allow_foreground();
@@ -2305,8 +2379,77 @@ impl Launcher {
             | Action::CopyText(_)
             | Action::Suggest(_)
             | Action::Greek { .. }
+            | Action::N5 { .. }
             | Action::Web(_) => {}
         }
+    }
+
+    /// Opens something in N5 (starting it if needed), its folder or a link. The launcher stays
+    /// open, with the text intact, if that fails.
+    fn n5_run(&mut self, op: crate::n5::Op, idx: Option<usize>) {
+        use crate::n5::Op;
+        match &op {
+            Op::Folder(p) => {
+                let p = std::path::PathBuf::from(p);
+                if p.is_dir() {
+                    self.allow_foreground();
+                    launch::open_folder(&p);
+                    self.n5_done(Ok(()), idx);
+                } else {
+                    self.set_status("That folder is gone", true, Some(Duration::from_secs(5)));
+                }
+                return;
+            }
+            Op::Link(u) => {
+                if u.starts_with("https://") {
+                    self.allow_foreground();
+                    launch::open_url(u);
+                    self.n5_done(Ok(()), idx);
+                }
+                return;
+            }
+            _ => {}
+        }
+        if self.n5_busy.is_some() {
+            return;
+        }
+        self.allow_foreground();
+        if super::headless() {
+            #[cfg(test)]
+            self.n5_launched.push(op);
+            return;
+        }
+        self.n5_busy = Some(idx);
+        let hwnd = SendHwnd::new(self.hwnd);
+        let exe = self.n5.view.as_ref().and_then(|v| v.status.exe.clone());
+        let _ = std::thread::Builder::new().name("sigma5-n5".into()).spawn(move || {
+            let res = Box::into_raw(Box::new(crate::n5::launch(&op, exe.as_deref())));
+            unsafe {
+                if PostMessageW(Some(hwnd.get()), WM_APP_N5_DONE, WPARAM(0), LPARAM(res as isize)).is_err() {
+                    drop(Box::from_raw(res));
+                }
+            }
+        });
+    }
+
+    /// N5 was (or wasn't) started: hide like any launch, or say what went wrong.
+    fn n5_done(&mut self, res: Result<(), String>, idx: Option<usize>) {
+        match res {
+            Ok(()) if !self.visible => self.reset_on_show = true,
+            Ok(()) => match idx.filter(|&i| i < self.rows.len()) {
+                Some(i) => self.flash_then_hide(i),
+                None => {
+                    self.reset_on_show = true;
+                    self.hide();
+                }
+            },
+            Err(e) => self.set_status(e, true, Some(Duration::from_secs(8))),
+        }
+    }
+
+    fn on_n5_done(&mut self, res: Result<(), String>) {
+        let idx = self.n5_busy.take().flatten();
+        self.n5_done(res, idx);
     }
 
     fn run_command(&mut self, c: Command) {
@@ -2523,6 +2666,7 @@ impl Launcher {
                     self.enter_mode(Mode::Media);
                 }
             }
+            Zone::N5Chip => self.n5_run(crate::n5::Op::Waiting, None),
             Zone::MediaPrev => self.media_cmd(Cmd::Previous),
             Zone::MediaPlay => self.media_cmd(Cmd::PlayPause),
             Zone::MediaNext => self.media_cmd(Cmd::Next),
@@ -3412,7 +3556,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             ui.on_fly_timer();
             LRESULT(0)
         }
+        WM_APP_N5_DONE => {
+            let res = unsafe { Box::from_raw(lp.0 as *mut Result<(), String>) };
+            ui.on_n5_done(*res);
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == CLOCK_TIMER => {
+            ui.n5_tick(false);
             if ui.top_bar().is_some() {
                 let rc = RECT { left: 0, top: 0, right: ui.client_size().0, bottom: ui.top_h() };
                 unsafe {

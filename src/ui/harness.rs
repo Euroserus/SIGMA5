@@ -423,3 +423,248 @@ fn harvest_snapshots() {
         ui.snapshot(&dir.join("harvest-7-practice.png"));
     });
 }
+
+// ----- N5 ----------------------------------------------------------------------
+
+const N5_CONFIG: &str = r#"
+hotkey = "Ctrl+Alt+Shift+F24"
+theme = "dark"
+accent = "violet"
+disabled_modules = ["clipboard", "files"]
+
+[top_bar]
+items = ["clock", "date", "n5"]
+"#;
+
+/// Made-up projects; never real ones.
+const N5_STATUS: &str = r#"{"schema":1,"n5Version":"0.7.0","writtenAt":"2027-01-02T07:30:00Z","pid":4242,"exe":"C:\\Nowhere\\n5.exe","needsYou":3,
+"projects":[
+ {"id":"rocket-engine","name":"Rocket Engine","desk":2,"stage":"building","call":"go","headline":"Nozzle test cleared for Friday","folder":"C:\\Windows","site":"https://rocket.example","github":"https://github.com/example/rocket","waits":1},
+ {"id":"lab-notes","name":"Lab Notes","desk":1,"stage":"planning","call":"hold","headline":"Waiting on the supplier's quote","waits":0},
+ {"id":"wind-tunnel","name":"Wind Tunnel","desk":3,"call":"no-go","headline":"Fan motor failed","silencedUntil":"2027-01-09T00:00:00Z"},
+ {"id":"thesis-draft","name":"Thesis Draft","desk":null,"call":null,"headline":null,"waits":2}],
+"waiting":[]}"#;
+
+fn n5_now() -> i64 {
+    crate::n5::parse_time("2027-01-02T07:31:00Z").unwrap()
+}
+
+fn n5_later() -> i64 {
+    crate::n5::parse_time("2027-01-02T07:40:00Z").unwrap()
+}
+
+fn n5_write(json: &str) {
+    let path = crate::n5::status_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, json).unwrap();
+}
+
+impl Launcher {
+    /// Row keys in order ("#Title" for headers).
+    fn row_keys(&self) -> Vec<String> {
+        self.rows
+            .iter()
+            .map(|r| match r {
+                Row::Header(h) => format!("#{h}"),
+                Row::Item(it) => it.key.clone(),
+                Row::Calc(_) => "calc".into(),
+            })
+            .collect()
+    }
+
+    fn selected_key(&self) -> Option<String> {
+        match self.rows.get(self.selected?)? {
+            Row::Item(it) => Some(it.key.clone()),
+            _ => None,
+        }
+    }
+
+    fn row_item(&self, i: usize) -> &crate::providers::Item {
+        match &self.rows[i] {
+            Row::Item(it) => it,
+            _ => panic!("row {i} is not an item"),
+        }
+    }
+
+    /// Uses the injected process check and clock (and reads the file again).
+    fn n5_test_setup(&mut self, clock: fn() -> i64) {
+        self.n5.pid_is_n5 = |pid| pid == 4242;
+        self.n5.clock = clock;
+        self.n5_tick(true);
+    }
+}
+
+fn no_n5_rows(ui: &Launcher, what: &str) {
+    assert!(!ui.row_keys().iter().any(|k| k.starts_with("n5:") || k == "#N5"), "{what}: {:?}", ui.row_keys());
+}
+
+#[test]
+#[ignore]
+fn n5_rows() {
+    let dir = std::env::var("SIGMA5_SNAP_DIR").ok().map(std::path::PathBuf::from);
+    let d2 = dir.clone();
+    run("n5", N5_CONFIG, move |ui| {
+        let snap = |ui: &mut Launcher, name: &str| {
+            if let Some(d) = &dir {
+                ui.snapshot(&d.join(name));
+            }
+        };
+        // No status file: completely invisible.
+        ui.test_show();
+        ui.n5_test_setup(n5_now);
+        pump(300);
+        for q in ["n5", "n5 lab notes", "n5 lab notes fix the icon", "rocket", "what needs you", "assistant"] {
+            ui.type_query(q);
+            no_n5_rows(ui, &format!("no file, {q:?}"));
+        }
+        assert!(ui.n5.view.is_none());
+        ui.type_query("");
+        snap(ui, "n5-0-no-file.png");
+
+        // A late refresh: "n5 lab notes ..." was typed before N5 wrote its file.
+        ui.type_query("n5 lab notes fix the icon");
+        assert_eq!(ui.rows.iter().filter(|r| r.selectable()).count(), 1, "only the Google row");
+        assert!(matches!(ui.selected_action(), Some(Action::Web(_))));
+        n5_write(N5_STATUS);
+        ui.n5_tick(true);
+        let keys = ui.row_keys();
+        assert_eq!(keys[..2], ["#N5", "n5:msg:lab-notes"], "{keys:?}");
+        assert_eq!(ui.selected, Some(1), "the new top row gets the selection, not the Google row");
+        assert!(matches!(ui.rows.last(), Some(Row::Item(it)) if matches!(it.action, Action::Web(_))), "Google stays last");
+
+        // A project by name, ranking with everything else; never listed for an empty query.
+        ui.type_query("rocket");
+        let keys = ui.row_keys();
+        assert!(keys.contains(&"n5:project:rocket-engine".to_string()), "{keys:?}");
+        assert!(!keys.iter().any(|k| k == "#N5"), "no N5 header outside n5 queries");
+        let i = ui.rows.iter().position(|r| matches!(r, Row::Item(it) if it.key == "n5:project:rocket-engine")).unwrap();
+        assert_eq!(ui.selected, Some(i), "the best match is selected");
+        let it = ui.row_item(i);
+        assert_eq!((it.accessory.as_str(), it.subtitle.as_str()), ("N5", "Go · Nozzle test cleared for Friday"));
+        assert_eq!(ui.action_verb(), Some("Open Desk"));
+        snap(ui, "n5-1-project.png");
+        ui.type_query("what needs");
+        assert!(ui.row_keys().contains(&"n5:waiting".to_string()));
+        ui.type_query("your n5 assi");
+        assert!(ui.row_keys().contains(&"n5:assistant".to_string()));
+        ui.type_query("");
+        assert!(!ui.row_keys().iter().any(|k| k.starts_with("n5:")), "empty query lists no projects");
+
+        // Enter opens the desk and remembers it (Recent finds it again).
+        ui.type_query("rocket");
+        ui.activate(ui.selected.unwrap(), false);
+        assert_eq!(ui.n5_launched, [crate::n5::Op::Project("rocket-engine".into())]);
+        ui.n5_launched.clear();
+        ui.type_query("");
+        assert!(ui.row_keys().contains(&"n5:project:rocket-engine".to_string()), "Recent rebuilds it from the key");
+
+        // "n5": What needs you, then projects with something waiting, then desk order.
+        ui.type_query("N5");
+        let keys = ui.row_keys();
+        assert_eq!(
+            keys[..6],
+            ["#N5", "n5:waiting", "n5:project:rocket-engine", "n5:project:thesis-draft", "n5:project:lab-notes", "n5:project:wind-tunnel"],
+            "{keys:?}"
+        );
+        assert_eq!(ui.selected, Some(1));
+        assert_eq!(keys.iter().filter(|k| *k == "n5:waiting").count(), 1, "no duplicate of What needs you");
+        let it = ui.row_item(1);
+        assert_eq!((it.title.as_str(), it.subtitle.as_str()), ("What needs you", "3 need you"));
+        let it = ui.row_item(5);
+        assert_eq!((it.accessory.as_str(), matches!(it.action, Action::N5 { dim: true, .. })), ("Silenced", true));
+        assert!(matches!(ui.rows.last(), Some(Row::Item(it)) if matches!(it.action, Action::Web(_))));
+        snap(ui, "n5-2-glance.png");
+        ui.activate(1, false);
+        assert_eq!(ui.n5_launched.pop(), Some(crate::n5::Op::Waiting));
+        ui.type_query("n5 tunn");
+        assert_eq!(ui.row_keys()[..2], ["#N5", "n5:project:wind-tunnel"]);
+
+        // A user's own choice survives a late refresh; a top row they never chose doesn't.
+        ui.type_query("n5");
+        ui.selected = Some(4); // Lab Notes
+        n5_write(&N5_STATUS.replace("Fan motor failed", "Fan motor replaced"));
+        ui.n5_tick(true);
+        assert_eq!(ui.selected_key().as_deref(), Some("n5:project:lab-notes"));
+        ui.selected = Some(1);
+        n5_write(&N5_STATUS.replace("\"needsYou\":3", "\"needsYou\":4"));
+        ui.n5_tick(true);
+        assert_eq!(ui.selected, Some(1));
+        assert_eq!(ui.row_item(1).subtitle, "4 need you", "the list followed the file");
+
+        // "n5 lab notes": Open desk first.
+        ui.type_query("n5 lab notes");
+        assert_eq!(ui.row_keys()[..2], ["#N5", "n5:project:lab-notes"]);
+        assert_eq!(ui.selected, Some(1));
+        ui.type_query("n5 Rocket-Engine");
+        let keys = ui.row_keys();
+        assert_eq!(keys[..5], ["#N5", "n5:project:rocket-engine", "n5:folder:rocket-engine", "n5:site:rocket-engine", "n5:github:rocket-engine"], "{keys:?}");
+        assert_eq!(ui.selected, Some(1));
+        snap(ui, "n5-3-desk.png");
+
+        // "n5 lab notes fix the icon": a message row, selected; Enter starts N5 with it.
+        ui.type_query("n5 lab notes fix the icon");
+        let keys = ui.row_keys();
+        assert_eq!(keys[..3], ["#N5", "n5:msg:lab-notes", "#Web"], "{keys:?}");
+        assert_eq!(ui.selected, Some(1));
+        assert_eq!(ui.action_verb(), Some("Draft in N5"));
+        assert_eq!(ui.row_item(1).title, "Message Lab Notes: “fix the icon”");
+        snap(ui, "n5-4-message.png");
+        ui.activate(1, false);
+        assert_eq!(ui.n5_launched.pop(), Some(crate::n5::Op::Message("lab-notes".into(), "fix the icon".into())));
+        assert_eq!(ui.query, "n5 lab notes fix the icon", "the text stays");
+        ui.type_query("n5 lab fix x");
+        assert_eq!(ui.row_keys()[..3], ["#N5", "n5:msg:lab-notes", "#Web"], "a unique prefix");
+        ui.type_query("n5 lab notes 2+2");
+        assert_eq!(ui.row_keys()[..2], ["#N5", "n5:msg:lab-notes"], "the calculator doesn't get in front");
+
+        // N5 closed: the last known state, dimmed, never a live count.
+        ui.type_query("n5");
+        ui.n5_test_setup(n5_later);
+        assert!(ui.n5.view.as_ref().unwrap().closed);
+        assert_eq!(ui.row_item(1).subtitle, "N5 is closed");
+        let all_dim = ui.rows.iter().filter_map(|r| if let Row::Item(it) = r { Some(it) } else { None }).filter(|it| it.key.starts_with("n5:")).all(|it| matches!(it.action, Action::N5 { dim: true, .. }));
+        assert!(all_dim);
+        assert_eq!(crate::n5::chip(ui.n5.view.as_ref().unwrap()).0, "N5 closed");
+        snap(ui, "n5-5-closed.png");
+        ui.type_query("n5 lab notes hello");
+        ui.activate(1, false);
+        assert_eq!(ui.n5_launched.pop(), Some(crate::n5::Op::Message("lab-notes".into(), "hello".into())), "opening still works when closed");
+
+        // Quiet.
+        n5_write(&N5_STATUS.replace("\"needsYou\":3", "\"needsYou\":0"));
+        ui.n5_test_setup(n5_now);
+        ui.type_query("n5");
+        assert_eq!(ui.row_item(1).subtitle, "Nothing needs you");
+        snap(ui, "n5-6-quiet.png");
+
+        // A newer N5: one row.
+        n5_write(r#"{"schema":2,"projects":[{"id":"a","name":"A"}]}"#);
+        ui.n5_test_setup(n5_now);
+        ui.type_query("n5");
+        assert_eq!(ui.row_keys()[..2], ["#N5", "n5:update"]);
+        snap(ui, "n5-7-newer-schema.png");
+        // Broken JSON keeps the last good state.
+        n5_write(N5_STATUS);
+        ui.n5_test_setup(n5_now);
+        n5_write("{ not json");
+        ui.n5_tick(true);
+        ui.type_query("n5");
+        assert_eq!(ui.row_keys()[1], "n5:waiting");
+    });
+
+    // The module off: nothing, and the file is never read.
+    let off = N5_CONFIG.replace("[\"clipboard\"", "[\"n5\", \"clipboard\"");
+    run("n5-off", &off, move |ui| {
+        n5_write(N5_STATUS);
+        ui.test_show();
+        ui.n5_test_setup(n5_now);
+        for q in ["n5", "n5 lab notes fix x", "rocket", "what needs you"] {
+            ui.type_query(q);
+            no_n5_rows(ui, &format!("module off, {q:?}"));
+        }
+        assert!(ui.n5.view.is_none(), "not read while off");
+        if let Some(d) = &d2 {
+            ui.snapshot(&d.join("n5-8-module-off.png"));
+        }
+    });
+}

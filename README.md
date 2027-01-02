@@ -18,6 +18,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 - **System:** one place for power (battery health, plans and modes, CPU turbo, energy saver, refresh rate, Lenovo Legion modes, and profiles that switch when you plug in or unplug), colour (why your screens look different, and each one's colour profile), and a Task Manager-style view of what every program is using.
 - **Storage:** see what's filling each drive (games, videos, app data, caches, downloads…), then tick big files, caches and old downloads and send them all to the Recycle Bin at once.
 - **Quick Google search.** Every search ends with a *Search Google for …* row, so Enter is a search when nothing else matches. Start with `g` (`g beam deflection`) and the search goes to the top, ready to run.
+- **N5 mission control** (if you use N5): type a project's name to jump to its desk, `n5 lab notes fix the icon` to leave that project a message, and see how many things need you in the top bar.
 - **Colour picker** with a magnifying loupe, colour history, and `#hex` / `rgb()` / `hsl()` conversion as you type.
 - **Top bar** with a clock and live CPU, RAM, GPU, temperatures, battery, network and disk readings: pick and order them yourself.
 - **Now Playing:** what Spotify (or any player) is playing, with album art and a live waveform in the top bar; click it for play, pause, skip and seek.
@@ -27,7 +28,7 @@ Built by a Mechanical Engineering student, for engineering students. Raycast-sty
 
 ### Releases
 
-Each release is named after a famous engineer or researcher. The current release is **0.8 “Berners-Lee”**, after Tim Berners-Lee, who invented the World Wide Web: it brings quick Google search. Before it came 0.7 “Maxwell”, after James Clerk Maxwell, who showed how colours mix from red, green and blue (the System window with its Colour page), 0.6 “Watt”, after James Watt, whose name became the unit of power (the Power window), 0.5 “Shannon”, after Claude Shannon, whose information theory gave us the bit (whole-drive file search and Storage), 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
+Each release is named after a famous engineer or researcher. The current release is **0.9 “Kranz”**, after Gene Kranz, the NASA flight director who led mission control through Apollo 11 and 13: it brings the N5 module. Before it came 0.8 “Berners-Lee”, after Tim Berners-Lee, who invented the World Wide Web (quick Google search), 0.7 “Maxwell”, after James Clerk Maxwell, who showed how colours mix from red, green and blue (the System window with its Colour page), 0.6 “Watt”, after James Watt, whose name became the unit of power (the Power window), 0.5 “Shannon”, after Claude Shannon, whose information theory gave us the bit (whole-drive file search and Storage), 0.4 “Newton”, after Isaac Newton, whose laws of motion keep the Solar System's planets in orbit, 0.3 “Charpy”, after Georges Charpy (whose impact test still measures a material's toughness), and 0.2 “Euler”, after Leonhard Euler.
 
 SIGMA5 updates itself: installed copies check GitHub every 12 hours and offer new versions in the launcher. One Enter downloads it, verifies its SHA-256 checksum and swaps it in, keeping your settings.
 
@@ -104,11 +105,24 @@ None of it needs admin rights except Lenovo's controls, and it works on any Wind
 
 ### Top bar
 
-A strip above the search box with a clock, the date and live readings: CPU, RAM and GPU use (with meters), CPU and GPU temperature, battery, network speed and free disk space. Choose and order them under Settings › Top Bar. Readings are taken once a second only while the launcher is open (about 2 ms each), so it costs nothing in the background. GPU temperature needs an NVIDIA driver; CPU temperature needs a PC that exposes an ACPI thermal zone, which many laptops don't. Unavailable readings show "—".
+A strip above the search box with a clock, the date and live readings: CPU, RAM and GPU use (with meters), CPU and GPU temperature, battery, network speed and free disk space, plus *N5 needs you* (see N5). Choose and order them under Settings › Top Bar. Readings are taken once a second only while the launcher is open (about 2 ms each), so it costs nothing in the background. GPU temperature needs an NVIDIA driver; CPU temperature needs a PC that exposes an ACPI thermal zone, which many laptops don't. Unavailable readings show "—".
 
 ### Now Playing
 
 Shows what's playing in Spotify, a browser, or any app that appears in Windows' media controls, read through Windows itself (no sign-in or web API). Add *Now playing* to the top bar under Settings › Top Bar: it shows the album art, a little waveform driven by the player's actual audio output, and the track. Click it (or search *Now Playing*) for the full card: art, track and album, progress (click to seek), previous / play-pause / next, and a button to bring the player forward. **Space** plays or pauses and **← →** skip. *Play/Pause*, *Next Track* and *Previous Track* are commands too, so they can have hotkeys. Windows doesn't expose a player's queue, so there is no queue view. Nothing runs while the launcher is closed.
+
+### N5
+
+For people who use N5, a separate app that keeps track of your projects. SIGMA5 reads the small status file N5 keeps up to date (`%APPDATA%\N5\status\status.json`) and shows nothing at all, no rows and no errors, if that file doesn't exist or the module is off (Settings › Modules).
+
+- **Jump to a project:** type part of its name (`rocket`) and it ranks with your apps, marked *N5*, with its call and headline. Enter opens its desk in N5. *Your N5 Assistant* and *What needs you* are found the same way. Nothing is listed for an empty search.
+- **`n5` on its own** shows *What needs you*, then every project (the ones waiting on you first, then in desk order) with its call: Go, Hold, No-go or Silenced. `n5 tun` filters the projects by name.
+- **`n5 <project> <message>`** puts *Message <project>: “…”* at the top: `n5 lab notes fix the icon`, `n5 labnotes fix the icon` and `n5 lab-notes fix the icon` all work. The project is the longest run of words that equals a name or id (ignoring case, spaces and hyphens), or a unique prefix of at least 3 letters (`n5 lab fix x`); if two projects fit there is one row for each. Enter saves the message as a draft file in your temp folder and opens N5 on that project with the text in its message box, where you press Send (N5 deletes the file). Nothing is ever sent, answered or approved from SIGMA5. If that fails, SIGMA5 stays open with your text and says why.
+- **`n5 <project>`** shows *Open desk*, *Open folder*, *Open website* and *Open GitHub*, for whichever exist.
+- **Top bar:** add *N5 needs you* under Settings › Top Bar. It reads "2 need you" in purple when N5 is open and something is waiting, "N5 quiet" at none and "N5 closed" when N5 isn't running; click it to open what's waiting. It isn't added to existing top bars.
+- **When N5 is closed** (its file is over 3 minutes old, or its process has gone) SIGMA5 never shows a count: it says *N5 is closed* and shows the last known projects dimmed. Opening one still works and starts N5. If N5 is newer than SIGMA5 understands, the one row says *Update SIGMA5 to work with this version of N5*.
+
+It costs nothing while the launcher is hidden: the file (at most 1 MB) is read when you open SIGMA5 and then at most once a second, and parsed again only if it changed. No extra timer or background thread, no network and no folder scans.
 
 ### Web search
 
@@ -296,9 +310,11 @@ src/
   solar.rs           solar system simulation, word → material harvest, save file
   greek.rs           Greek letter map (SMath / Symbol-font keys)
   sysinfo.rs         top bar readings (CPU, RAM, GPU, temps, battery, network, disk)
+  n5.rs              N5: status file reading, closed check, "n5 <project> <message>" parsing, drafts, starting N5
   providers/         ── result sources ("plugins")
     mod.rs           Provider trait, Item, Action, Registry
     web.rs           quick Google search row: query parsing and URL
+    n5.rs            N5 rows: projects, What needs you, Assistant, messages, desk actions
     apps.rs          shell:AppsFolder indexer + icon extraction (background thread)
     commands.rs      SIGMA5's own commands
   ui/
@@ -346,6 +362,7 @@ The UI renders any `Item` (title, subtitle, accessory label, app icon or Fluent 
 - [x] Power window: battery health, profiles that switch on plug/unplug, Windows and Lenovo Legion modes, per-program CPU/GPU use (0.6 “Watt”)
 - [x] System window with Colour page (0.7 “Maxwell”)
 - [x] Quick Google search: a *Search Google for …* row, or `g <text>` (0.8 “Berners-Lee”)
+- [x] N5 mission control: jump to a project, leave it a message, see what needs you (0.9 “Kranz”)
 - [ ] Ask AI (inline answer view)
 - [ ] Actions panel (`Ctrl+K`): run as admin, open file location, copy path
 - [x] Calculator / unit conversions with dimensional analysis

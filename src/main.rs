@@ -6,6 +6,7 @@
 //! - `fuzzy`     ranking of results against the query
 //! - `history`   frecency data used to boost frequently used items
 //! - `launch`    starting apps/files via the shell
+//! - `n5`        the owner's N5 project app: status file, "n5 <project> <message>", starting it
 //! - `config`    user settings in %APPDATA%\SIGMA5\config.toml
 //! - `install`   self-install / update / uninstall (no separate setup program)
 
@@ -27,6 +28,7 @@ mod install;
 mod keys;
 mod launch;
 mod media;
+mod n5;
 mod power;
 mod providers;
 mod solar;
