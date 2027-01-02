@@ -611,6 +611,10 @@ fn n5_rows() {
         snap(ui, "n5-4-message.png");
         ui.activate(1, false);
         assert_eq!(ui.n5_launched.pop(), Some(crate::n5::Op::Message("lab-notes".into(), "fix the icon".into())));
+        ui.n5_sent = true; // N5 has it, the launcher is flashing
+        ui.activate(1, false);
+        assert!(ui.n5_launched.is_empty(), "a second Enter doesn't send it twice");
+        ui.n5_sent = false;
         assert_eq!(ui.query, "n5 lab notes fix the icon", "the text stays");
         ui.type_query("n5 lab fix x");
         assert_eq!(ui.row_keys()[..3], ["#N5", "n5:msg:lab-notes", "#Web"], "a unique prefix");

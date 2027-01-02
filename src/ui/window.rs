@@ -315,6 +315,8 @@ pub struct Launcher {
     pub n5: crate::n5::Watcher,
     /// N5 is being started (for this row, if any); more launches wait for it.
     n5_busy: Option<Option<usize>>,
+    /// N5 has it and the launcher is about to hide: a second Enter must not send it again.
+    pub n5_sent: bool,
     /// What tests' launches would have started (nothing is ever started headless).
     #[cfg(test)]
     pub n5_launched: Vec<crate::n5::Op>,
@@ -736,6 +738,7 @@ impl Launcher {
             media_worker: None,
             n5: crate::n5::Watcher::new(),
             n5_busy: None,
+            n5_sent: false,
             #[cfg(test)]
             n5_launched: Vec::new(),
             meter: None,
@@ -2110,6 +2113,7 @@ impl Launcher {
             let _ = KillTimer(Some(self.hwnd), STAR_TIMER);
         }
         self.star = None;
+        self.n5_sent = false;
         if self.pick_for.take().is_some() {
             // Pick cancelled (or finished): back to normal mode next time.
             self.status = None;
@@ -2388,6 +2392,9 @@ impl Launcher {
     /// open, with the text intact, if that fails.
     fn n5_run(&mut self, op: crate::n5::Op, idx: Option<usize>) {
         use crate::n5::Op;
+        if self.n5_busy.is_some() || self.n5_sent {
+            return;
+        }
         match &op {
             Op::Folder(p) => {
                 let p = std::path::PathBuf::from(p);
@@ -2410,9 +2417,6 @@ impl Launcher {
             }
             _ => {}
         }
-        if self.n5_busy.is_some() {
-            return;
-        }
         self.allow_foreground();
         if super::headless() {
             #[cfg(test)]
@@ -2433,7 +2437,8 @@ impl Launcher {
     }
 
     /// N5 was (or wasn't) started: hide like any launch, or say what went wrong.
-    fn n5_done(&mut self, res: Result<(), String>, idx: Option<usize>) {
+    pub fn n5_done(&mut self, res: Result<(), String>, idx: Option<usize>) {
+        self.n5_sent = res.is_ok() && self.visible;
         match res {
             Ok(()) if !self.visible => self.reset_on_show = true,
             Ok(()) => match idx.filter(|&i| i < self.rows.len()) {

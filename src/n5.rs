@@ -465,9 +465,13 @@ pub fn write_draft(dir: &Path, message: &str) -> Result<PathBuf, String> {
 /// Starts N5 for `op` (blocking; the launcher runs it on a worker thread).
 /// A draft is removed again if N5 couldn't be started.
 pub fn launch(op: &Op, reported_exe: Option<&str>) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let exe = find_exe(local.as_deref(), reported_exe, &|p| p.is_file()).ok_or("Couldn't find N5: is it installed?")?;
+    start(&exe, op)
+}
+
+fn start(exe: &Path, op: &Op) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
     let draft = match op {
         Op::Message(_, text) => Some(write_draft(&std::env::temp_dir(), text)?),
         _ => None,
@@ -477,7 +481,7 @@ pub fn launch(op: &Op, reported_exe: Option<&str>) -> Result<(), String> {
         return Err("That project can't be opened from here".into());
     };
     // CREATE_NO_WINDOW: no console flash if N5 is a console program.
-    match std::process::Command::new(&exe).args(&argv).creation_flags(0x0800_0000).spawn() {
+    match std::process::Command::new(exe).args(&argv).creation_flags(0x0800_0000).spawn() {
         Ok(_) => Ok(()),
         Err(e) => {
             draft.iter().for_each(|d| drop(std::fs::remove_file(d)));
@@ -760,5 +764,48 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3, "a refused draft leaves no file");
         assert!(write_draft(&dir.join("missing"), "x").is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live: both halves together, with a test copy of N5 (never the installed one).
+    /// `N5_TRIAL_EXE=<n5.exe> N5_DATA_DIR=<its records> cargo test --release n5_joint -- --ignored --nocapture`
+    /// Opens N5's window on the desktop the test runs on.
+    #[test]
+    #[ignore]
+    fn n5_joint() {
+        let exe = PathBuf::from(std::env::var("N5_TRIAL_EXE").unwrap());
+        let data = PathBuf::from(std::env::var("N5_DATA_DIR").unwrap());
+        let drafts = || std::fs::read_to_string(data.join("drafts.json")).unwrap_or_default();
+        let wait = |what: &str, ok: &mut dyn FnMut() -> bool| {
+            let t = Instant::now();
+            while !ok() {
+                assert!(t.elapsed().as_secs() < 40, "timed out: {what}");
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            println!("{what}: ok after {:.1} s", t.elapsed().as_secs_f32());
+        };
+        let mut w = Watcher::with(data.join("status").join("status.json"), pid_is_n5, now);
+        w.poll(true);
+        assert!(w.view.as_ref().is_none_or(|v| v.closed), "N5 (test) must be closed at the start");
+        let stamp = now();
+        for (n, what) in [(1, "message while N5 is closed"), (2, "message while N5 is open")] {
+            let typed = format!("n5 Sample Rover joint {stamp} no {n}: \"quotes\" & Ω – done");
+            let Some(Parsed::Message(hit, text)) = parse_query(&typed, &w.view.as_ref().unwrap().status.projects) else { panic!("{typed}") };
+            let id = w.view.as_ref().unwrap().status.projects[hit[0]].id.clone();
+            start(&exe, &Op::Message(id, text)).unwrap();
+            wait(what, &mut || drafts().contains(&format!("joint {stamp} no {n}: \\\"quotes\\\" & Ω – done")));
+            wait("N5 seen as open", &mut || {
+                w.poll(true);
+                !w.view.as_ref().unwrap().closed
+            });
+        }
+        assert!(drafts().contains(&format!("joint {stamp} no 1")), "the first message is still there");
+        let v = w.view.clone().unwrap();
+        println!("{:?}: {:?}", chip(&v), v.status.projects.iter().map(|p| (&p.name, p.call, p.waits, p.silenced_until)).collect::<Vec<_>>());
+        assert!(v.status.schema_ok && v.status.needs_you == 1 && v.status.projects.len() == 3);
+        for op in [Op::Project("sample-notes".into()), Op::Waiting, Op::Assistant] {
+            start(&exe, &op).unwrap();
+        }
+        let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("n5-draft-")).count();
+        assert_eq!(left, 0, "N5 deleted the draft files");
     }
 }
